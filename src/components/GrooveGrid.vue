@@ -157,8 +157,7 @@ function subgridSurfaceStyle(item: Extract<GridItem, { type: 'sub-grid' }>) {
   const bounds = boundsForSurface(item.settings)
   if (!bounds) return { display: 'none' }
   return { gridTemplateColumns: `repeat(${bounds.columns}, minmax(0, 1fr))`,
-    gridTemplateRows: `repeat(${bounds.rows}, minmax(0, 1fr))`,
-    aspectRatio: `${bounds.columns} / ${bounds.rows}`, '--surface-ratio': bounds.columns / bounds.rows }
+    gridTemplateRows: `repeat(${bounds.rows}, minmax(0, 1fr))` }
 }
 function surfaceStyle(item: GridItem) {
   const bounds = surfaceBounds.value

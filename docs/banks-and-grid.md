@@ -29,7 +29,7 @@ The grid supports up to eight columns and ten rows. Resizing is constrained so e
 
 In edit mode, add **Sub Grid** to an empty cell and use its **Open** button or choose **Open SubGrid** in its settings. In play mode, use its separate **Open** button. Use the normal Edit and Wire toolbar buttons inside it, the grid settings icon in edit mode to resize it, and **Back** to return to its parent. SubGrids can contain other SubGrids.
 
-To put a control on the SubGrid's surface, open the SubGrid in edit mode, select the patch cable icon, select the control, and enable **Show on surface**. Return to the parent and leave Edit or Wire mode to play it. The separate Open button enters the grid without triggering its surfaced controls.
+To put a control on the SubGrid's surface, open the SubGrid in edit mode, select the patch cable icon, select the control, and enable **Show on surface**. Return to the parent and leave Edit or Wire mode to play it. Surfaced controls stretch to fill the available surface while retaining their relative grid positions. The separate Open button enters the grid without triggering its surfaced controls.
 
 In the same configuration dialog, expose and name note, numeric or audio inputs and outputs to wire them from the parent grid. Ports can target controls in another nested SubGrid. Exposed selector outputs participate in its normal destination selection. Remove parent wires and parent exposures before removing a port, and remove a control's exposed ports before deleting it.
 
