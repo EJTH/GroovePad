@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeMount, onBeforeUnmount, onMounted, onUnmounted, reactive, ref, shallowReactive, shallowRef, triggerRef, watch } from 'vue'
-import { createControl, isValidPlacement, nextLoopQuantize, MAX_GRID_COLUMNS, MAX_GRID_ROWS, type Connection, type GridItem, type GridLayout, type GridItemType, type HeldNote, type ParameterOutput, type RepeatDivision, type SubGridSettings } from '../grid'
-import { createsCycle, inputs, outputs, selectedSelectorWire, selectorConnectionsCompatible, selectorRoutingCompatible } from '../parameters'
-import { modulationOffset, normalizeSignal, numericSignal, selectorNumericValue, setConnectionMappingMode, signalSource, type BoundaryNumeric, type NumericSignal } from '../modulation'
-import { noteName } from '../music'
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, shallowReactive, watch } from 'vue'
+import { createControl, nextLoopQuantize, MAX_GRID_COLUMNS, MAX_GRID_ROWS, type Connection, type GridItem, type GridLayout, type GridItemType, type HeldNote, type ParameterOutput, type RepeatDivision, type SubGridSettings } from '../grid'
+import { inputs, outputs } from '../parameters'
+import { numericSignal, type BoundaryNumeric, type NumericSignal } from '../modulation'
 import * as Tone from 'tone'
 import MPCPad from './widgets/MPCPad.vue'
 import Knob from './UI/Knob.vue'
@@ -17,7 +16,7 @@ import ToneNoise from './widgets/tone/ToneNoise.vue'
 import ToneElement from './widgets/tone/ToneElement.vue'
 import ADSREnvelopeEditor from './UI/ADSREnvelopeEditor.vue'
 import ChannelMixer from './widgets/tone/ChannelMixer.vue'
-import { BankAudio, type BoundaryAudio } from '../audio/bankAudio'
+import type { BoundaryAudio } from '../audio/bankAudio'
 import { audioBoundaryKey, audioOutput, AudioRouteError, validateAudioRoutes } from '../audio/audioRoutes'
 import { oscillatorPitch } from '../audio/toneOscillator'
 import NumericSetting from './UI/NumericSetting.vue'
@@ -34,33 +33,19 @@ import { useGridInteraction } from './useGridInteraction'
 import { BankEventBus, TransportClock } from '../sequencedLoop'
 import type { Bank } from '../project'
 import { useGridPlayback } from './useGridPlayback'
+import { useGridAudioGraph } from './useGridAudioGraph'
+import { useGridWiring } from './useGridWiring'
+import { useGridNoteRouting, type BoundaryNote, type BoundaryNoteEvent } from './useGridNoteRouting'
+import { useGridSelectorRouting } from './useGridSelectorRouting'
+import { useSubgridPresetPicker } from './useSubgridPresetPicker'
 import { uncachedDrumIds } from './drumCacheEligibility'
 import { cloneClip } from '../loopRows'
 import { pasteSubGridLayout, type SubGridClipboard } from '../subGridClipboard'
 import SubGridConfigDialog from './SubGridConfigDialog.vue'
 import type { ADSREnvelope } from '../instruments/types'
-import { gridPresetKey, matchesPresetFilter, sortPresetEntries, type GridPreset, type PresetCategory, type PresetSort, type PresetSortDirection } from '../gridPresets'
-import { sampleAssetKey, samplesInBanks } from '../sampleAssets'
+import { gridPresetKey } from '../gridPresets'
+import { sampleAssetKey } from '../sampleAssets'
 import PresetFilters from './PresetFilters.vue'
-
-interface BoundaryNote {
-  id: string
-  portId: string
-  note: number
-  count: number
-  velocity: number
-  bend?: number
-}
-interface BoundaryNoteEvent {
-  sequence: number
-  portId: string
-  id: string
-  note: number
-  velocity: number
-  bend?: number
-  on?: boolean
-  time: number
-}
 
 const props = defineProps<{
   layout: GridLayout
@@ -95,32 +80,28 @@ const props = defineProps<{
 const emit = defineEmits<{ closeSettings: []; output: [itemId: string, output: ParameterOutput]; audioError: [message: string];
   boundaryOutput: [portId: string, output: ParameterOutput]; boundaryNumeric: [portId: string, signal: NumericSignal | undefined] }>()
 
+let selectorConnections = () => props.layout.connections
+const noteRouting = useGridNoteRouting({
+  layout: () => props.layout,
+  ownerSettings: () => props.ownerSettings,
+  boundaryNotes: () => props.boundaryNotes,
+  boundaryNoteEvents: () => props.boundaryNoteEvents,
+  modulationConnections: () => selectorConnections(),
+  emitBoundaryOutput: (portId, output) => emit('boundaryOutput', portId, output),
+  emitOutput: (itemId, output) => emit('output', itemId, output),
+  handleOutput: (item, output) => handleOutput(item, output),
+  recordedNotes: (id) => recordedNotes(id),
+  setInstrumentNotes: (id, time) => instrumentPadDisplays.get(id)?.setPlaybackNotes(
+    noteRouting.receivedNotes(id), recordedNotes(id), time),
+})
+const {
+  activeNotes, boundaryActiveNotes, noteAudioTimes, boundaryNoteEvents, selectorNotes,
+  routeNote, padActive, receivedNotes, receivedToneNotes, boundaryNotesForSubGrid,
+} = noteRouting
 const grid = ref<HTMLElement | null>(null)
 const message = ref('')
 const presetStore = inject(gridPresetKey, null)
 const sampleStore = inject(sampleAssetKey, null)
-const presetPickerOpen = ref(false)
-const factoryPresetOptions = ref<GridPreset[]>([])
-const factoryPresetsLoading = ref(false)
-const factoryPresetsError = ref('')
-const presetSearch = ref('')
-const presetCategory = ref<PresetCategory>('all')
-const presetSort = ref<PresetSort>('name')
-const presetDirection = ref<PresetSortDirection>('asc')
-const visibleSubgridPresets = computed(() => {
-  const pending = presetStore?.pendingFactoryPreset.value
-  const personal = presetStore?.presets.value.filter((preset) => preset.kind === 'subgrid') ?? []
-  const pendingSource = personal.some((preset) => preset.id === pending?.id) ? 'user' : 'factory'
-  const entries: { preset: GridPreset; name: string; source: 'user' | 'factory'; selected: boolean }[] = [
-    ...personal.filter((preset) => preset.id !== pending?.id)
-      .map((preset) => ({ preset, name: preset.name, source: 'user' as const, selected: false })),
-    ...factoryPresetOptions.value.filter((preset) => !(pending && pendingSource === 'factory' && preset.name === pending.name))
-      .map((preset) => ({ preset, name: preset.name, source: 'factory' as const, selected: false })),
-  ]
-  if (pending) entries.push({ preset: pending, name: pending.name, source: pendingSource, selected: true })
-  return sortPresetEntries(entries.filter((entry) => matchesPresetFilter(entry.name, presetSearch.value,
-    presetCategory.value, entry.preset.categoryName)), presetSort.value, presetDirection.value)
-})
 const audioError = ref('')
 const processorError = ref('')
 const nestedAudioErrors = reactive(new Map<string, string>())
@@ -148,28 +129,6 @@ function changeEnvelope(item: Extract<GridItem, { type: 'tone-element' }>, param
   original.settings[parameter] = next
   recordSettingChange(item.id, { id: `setting:tone-element:${parameter}`, value: next, continuous: true })
 }
-const audioGraph = shallowRef<BankAudio>()
-onBeforeMount(() => {
-  try {
-    audioGraph.value = new BankAudio((error) => {
-      processorError.value = error
-      console.error(error)
-    }, props.parentAudioInput, props.parentAudioOutput)
-    audioGraph.value.update(props.layout, props.parentAudioPorts, {
-      bpm: props.bpm,
-      toneSettings: effectiveToneSettings(),
-      baseItems: automationItems.value,
-      signals: effectiveSignals.value,
-      boundaryInputs: modulationBoundaryInputs(),
-      wheelPositions,
-      automatedWheels: automatedModWheels(),
-    })
-  } catch (error) {
-    audioError.value = `Audio routing error: ${error instanceof Error ? error.message : String(error)}`
-    console.error(audioError.value, error)
-  }
-})
-onUnmounted(() => audioGraph.value?.dispose())
 const selectedId = ref<string | null>(null)
 const openSubgridId = ref<string | null>(null)
 const subgridSettingsOpen = ref(false)
@@ -212,24 +171,27 @@ const widgetEditorLoop = computed(() => {
 const selectedControl = computed(() => props.layout.items.find((item) => item.id === selectedId.value) ?? null)
 const newControl = ref(false)
 const addPosition = ref<{ x: number; y: number } | null>(null)
-const wireFirst = ref<string | null>(null)
-type WireEnd = 'source' | 'target'
-const wireReplug = ref<{ id: string; end: WireEnd } | null>(null)
-const wireDrag = ref<{ pointerId: number; sourceId: string; x: number; y: number; startX: number; startY: number; replug?: { id: string; end: WireEnd } } | null>(null)
-const wirePair = ref<{ sourceId: string; targetId: string } | null>(null)
-const wireOutput = ref('')
-const wireInput = ref('')
-const wireDraft = ref<Connection | null>(null)
-const activeNotes = reactive(new Map<string, { count: number; velocity: number; bend?: number; sequence: number }>())
-const boundaryActiveNotes = reactive(new Map<string, BoundaryNote & { targetId: string; targetParameter: string; sequence: number }>())
-const noteAudioTimes = reactive(new Map<string, { time: number; sequence: number }>())
-const boundaryNoteEvents = reactive(new Map<string, BoundaryNoteEvent[]>())
-let noteSequence = 0
-let boundaryNoteSequence = 0
-let lastBoundaryNoteEvent = 0
 const signals = reactive(new Map<string, number>())
 const wheelPositions = reactive(new Map<string, number>())
 const boundaryOutputSignals = reactive(new Map<string, NumericSignal>())
+const selectorRouting = useGridSelectorRouting({
+  layout: () => props.layout,
+  ownerSettings: () => props.ownerSettings,
+  connectedPorts: () => props.connectedPorts,
+  resolvedBoundaryNumeric,
+  effectiveSignals: () => effectiveSignals.value,
+  displayItems: () => displayItems.value,
+  boundaryOutputs: boundaryOutputSignals,
+  boundaryNotes: () => boundaryActiveNotes,
+  receivedNotes,
+  selectorNotes,
+  routeNote,
+})
+const {
+  selectorPortWires, modulationLayout, selectorFlash,
+  selectorDestination, selectorValue, advanceSelector,
+} = selectorRouting
+selectorConnections = () => modulationLayout.value.connections
 const envelopeOutputs = computed(() => props.layout.items.filter((item) =>
   item.type === 'tone-element' && item.settings.elementType === 'envelope' &&
   (props.layout.connections.some((wire) => wire.sourceId === item.id && wire.sourceParameter === 'value') ||
@@ -264,28 +226,10 @@ onBeforeUnmount(() => {
   envelopeMonitoring = false
   if (envelopeFrame !== undefined) cancelAnimationFrame(envelopeFrame)
 })
-const selectorNotes = reactive(new Map<string, number>())
-const selectorFlash = ref<{ sourceId: string; targetId: string; sequence: number } | null>(null)
-let selectorFlashSequence = 0
-let selectorFlashTimer: ReturnType<typeof setTimeout> | undefined
-onBeforeUnmount(() => clearTimeout(selectorFlashTimer))
 const clock = props.transportClock ?? new TransportClock()
 const bankId = props.bankId ?? ''
 const bankEvents = props.bankEvents ?? new BankEventBus()
 const uncachedDrums = computed(() => uncachedDrumIds(props.layout, bankId, props.banks, props.ownerSettings?.exposedPorts))
-const selectorPortWires = computed(() => {
-  const used = new Set(props.layout.connections.map((wire) => wire.id))
-  return (props.ownerSettings?.exposedPorts ?? []).flatMap((port) => {
-    const item = props.layout.items.find((entry) => entry.id === port.itemId)
-    if (item?.type !== 'output-selector' || port.direction !== 'output' || !port.parameterId ||
-      !props.connectedPorts?.includes(port.id)) return []
-    let id = `exposed:${port.id}`
-    while (used.has(id)) id += ':'
-    used.add(id)
-    return [{ id, sourceId: item.id, sourceParameter: port.parameterId, targetId: '', targetParameter: port.id }]
-  })
-})
-const modulationLayout = computed(() => ({ ...props.layout, connections: [...props.layout.connections, ...selectorPortWires.value] }))
 const {
   loopEngine, loopAutomation, liveControls, loopStatus, loopPlayheads, loopEditorPlayheads, effectiveSignals, automationItems, displayItems, startArmedLoops, loopGesture, loopKeyDown, toggleLoop,
   changeLoopIndex,
@@ -399,26 +343,6 @@ watch(() => (props.ownerSettings?.exposedPorts ?? []).filter((port) => port.kind
     }
   }
 }, { immediate: true })
-function updateAudioGraph(layout: GridLayout) {
-  if (!audioGraph.value) return
-  audioOnlyLfoCache.clear()
-  try {
-    const rerouted = audioGraph.value.update(layout, props.parentAudioPorts, {
-      bpm: props.bpm, toneSettings: effectiveToneSettings(), baseItems: automationItems.value,
-      signals: effectiveSignals.value, boundaryInputs: modulationBoundaryInputs(),
-      wheelPositions, automatedWheels: automatedModWheels(),
-    })
-    for (const item of layout.items) if (item.type === 'tone-element' && item.settings.elementType === 'envelope') {
-      audioGraph.value.setNotes(item.id, receivedToneNotes(item.id), noteAudioTimes.get(item.id)?.time)
-    }
-    if (rerouted) triggerRef(audioGraph)
-    audioError.value = ''
-  } catch (error) {
-    audioError.value = `Audio routing error: ${error instanceof Error ? error.message : String(error)}`
-    console.error(audioError.value, error)
-  }
-}
-
 function audioGraphSignalInputs() {
   const excluded = new Set(props.layout.items.flatMap((item) => {
     if (item.type === 'lfo' || (item.type === 'tone-element' && item.settings.elementType === 'envelope')) {
@@ -436,23 +360,39 @@ function unmanagedToneSettings() {
   return JSON.stringify([...effectiveToneSettings()].map(([id, settings]) =>
     [id, ...parameters.map((parameter) => audioGraph.value?.isModulationDriven(id, parameter) ? null : settings[parameter])]))
 }
-watch(() => ({ ...props.layout, items: props.layout.items }), updateAudioGraph, { deep: true })
-watch([
-  () => props.bpm,
-  unmanagedToneSettings,
-  () => JSON.stringify(automationItems.value.filter((item) => item.type === 'tone-element' || item.type === 'lfo' ||
-    item.type === 'knob' || item.type === 'mod-wheel').map((item) => [item.id, item.settings])),
-  audioGraphSignalInputs,
-  () => JSON.stringify(resolvedBoundaryNumeric()),
-  () => JSON.stringify([...wheelPositions]),
-  () => JSON.stringify([...automatedModWheels()]),
-], () => updateAudioGraph({ ...props.layout, items: props.layout.items }), { flush: 'post' })
-watch(() => props.parentAudioPorts?.map(({ port, node }) => [node, port.id, port.direction, port.itemId, port.parameterId] as const),
-  (current, previous) => {
-    if (current?.length === previous?.length && current?.every((entry, index) =>
-      entry.every((value, part) => value === previous?.[index]?.[part]))) return
-    updateAudioGraph({ ...props.layout, items: props.layout.items })
-  }, { flush: 'post' })
+const { graph: audioGraph } = useGridAudioGraph({
+  layout: () => ({ ...props.layout, items: props.layout.items }),
+  parentInput: props.parentAudioInput,
+  parentOutput: props.parentAudioOutput,
+  audioPorts: () => props.parentAudioPorts,
+  modulation: () => ({
+    bpm: props.bpm,
+    toneSettings: effectiveToneSettings(),
+    baseItems: automationItems.value,
+    signals: effectiveSignals.value,
+    boundaryInputs: modulationBoundaryInputs(),
+    wheelPositions,
+    automatedWheels: automatedModWheels(),
+  }),
+  watchSources: [
+    () => props.bpm,
+    unmanagedToneSettings,
+    () => JSON.stringify(automationItems.value.filter((item) => item.type === 'tone-element' || item.type === 'lfo' ||
+      item.type === 'knob' || item.type === 'mod-wheel').map((item) => [item.id, item.settings])),
+    audioGraphSignalInputs,
+    () => JSON.stringify(resolvedBoundaryNumeric()),
+    () => JSON.stringify([...wheelPositions]),
+    () => JSON.stringify([...automatedModWheels()]),
+  ],
+  receivedNotes: receivedToneNotes,
+  noteTime: (id) => noteAudioTimes.get(id)?.time,
+  beforeUpdate: () => audioOnlyLfoCache.clear(),
+  onAudioError: (error) => { audioError.value = error },
+  onProcessorError: (error) => {
+    processorError.value = error
+    console.error(error)
+  },
+})
 watch([activeNotes, boundaryActiveNotes, noteAudioTimes], () => {
   for (const item of props.layout.items) if (item.type === 'tone-element') {
     const time = noteAudioTimes.get(item.id)?.time
@@ -636,30 +576,6 @@ function setVolume(item: GridItem, value: number) {
 function toggleMute(item: GridItem) {
   if (item.type === 'instrument-pad' || item.type === 'sequenced-loop') item.settings.muted = !item.settings.muted
 }
-const sourceItem = computed(() => props.layout.items.find((item) => item.id === wirePair.value?.sourceId))
-const targetItem = computed(() => props.layout.items.find((item) => item.id === wirePair.value?.targetId))
-const replugConnection = computed(() => props.layout.connections.find((connection) => connection.id === wireReplug.value?.id))
-const otherConnections = computed(() => props.layout.connections.filter((connection) => connection.id !== wireReplug.value?.id))
-const availableOutputs = computed(() => sourceItem.value && targetItem.value
-  ? outputs(sourceItem.value).filter((output) =>
-    (!replugConnection.value || wireReplug.value?.end !== 'target' || output.id === replugConnection.value.sourceParameter) &&
-    availableInputs(output.id).length > 0) : [])
-const availableTargets = computed(() => availableInputs(wireOutput.value))
-
-function availableInputs(outputId: string) {
-  const source = sourceItem.value
-  const target = targetItem.value
-  const connections = otherConnections.value
-  if (!source || !target || createsCycle(connections, source.id, target.id)) return []
-  return inputs(target).filter((input) =>
-    (!replugConnection.value || wireReplug.value?.end !== 'source' || input.id === replugConnection.value.targetParameter) &&
-    selectorConnectionsCompatible(props.layout.items, connections,
-    { id: '', sourceId: source.id, sourceParameter: outputId, targetId: target.id, targetParameter: input.id }) &&
-    selectorRoutingCompatible(props.rootLayout ?? props.layout, { layout: props.layout, connections: [...connections,
-      { id: '', sourceId: source.id, sourceParameter: outputId, targetId: target.id, targetParameter: input.id }] }) &&
-    !connections.some((connection) => connection.sourceId === source.id &&
-      connection.sourceParameter === outputId && connection.targetId === target.id && connection.targetParameter === input.id))
-}
 const cells = computed(() => Array.from({ length: props.layout.columns * props.layout.rows }, (_, index) => ({
   x: index % props.layout.columns,
   y: Math.floor(index / props.layout.columns),
@@ -682,25 +598,6 @@ watch(() => props.editing, (editing) => {
 watch(() => props.configurationMode, (configurationMode) => {
   if (!configurationMode) configuringId.value = null
 })
-
-watch(() => props.wiring, (wiring) => {
-  if (!wiring) {
-    wireFirst.value = null
-    wireDrag.value = null
-    wirePair.value = null
-    wireReplug.value = null
-    message.value = ''
-  }
-})
-
-watch(wireOutput, () => { wireInput.value = '' }, { flush: 'sync' })
-watch([wirePair, wireOutput, wireInput], ([pair, output, input]) => {
-  wireDraft.value = pair && output && input
-    ? { ...(wireReplug.value?.end === 'source' ? replugConnection.value : undefined),
-      id: replugConnection.value?.id ?? '', sourceId: pair.sourceId, sourceParameter: output, targetId: pair.targetId, targetParameter: input }
-    : null
-  message.value = ''
-}, { flush: 'sync' })
 
 watch(() => props.settingsOpen, (open) => {
   if (open) {
@@ -730,6 +627,38 @@ function audioItemsCompatible(items: GridItem[]) {
     return false
   }
 }
+
+const {
+  wireFirst, wireReplug, wireDrag, wirePair, wireOutput, wireInput, wireDraft,
+  sourceItem, targetItem, availableOutputs, availableTargets,
+  connectWire, socketPointerDown, wirePointerDown, wirePointerMove,
+  wirePointerEnd, keyboardWire, selectSocket, cancelReplug, removeSelectedWire,
+  socketPosition, wireStartPosition, wirePath, connectionLabel, canSetModulationAmount,
+} = useGridWiring({
+  layout: () => props.layout,
+  rootLayout: () => props.rootLayout ?? props.layout,
+  wiring: () => props.wiring,
+  grid,
+  message,
+  removeWire: (connection) => removeWire(connection),
+})
+
+const {
+  presetPickerOpen, factoryPresetsLoading, factoryPresetsError,
+  presetSearch, presetCategory, presetSort, presetDirection, visibleSubgridPresets,
+  openPresetPicker, addSubgridPreset,
+} = useSubgridPresetPicker({
+  presetStore,
+  sampleStore,
+  layout: () => props.layout,
+  bankId,
+  addPosition,
+  selectedId,
+  newControl,
+  message,
+  nextControlId,
+  audioItemsCompatible,
+})
 
 function addItem(x: number, y: number) {
   selectedId.value = null
@@ -771,43 +700,6 @@ function saveOpenSubgridPreset() {
   const item = openSubgrid.value
   if (!item || item.type !== 'sub-grid' || !presetStore) return
   presetStore.saveSubgrid(item, `${bankId}/${item.id}`)
-}
-
-function addSubgridPreset(preset: GridPreset) {
-  const position = addPosition.value
-  if (!position || !presetStore) return
-  try {
-    const item = presetStore.insertSubgrid(preset, bankId, nextControlId(), position.x, position.y)
-    if (!isValidPlacement(props.layout, item)) {
-      message.value = 'There is not enough space for this SubGrid preset here.'
-      return
-    }
-    if (!audioItemsCompatible([...props.layout.items, item])) return
-    props.layout.items.push(item)
-    for (const asset of samplesInBanks(preset.project.banks)) sampleStore?.add(asset)
-    if (presetStore.pendingFactoryPreset.value?.id === preset.id) presetStore.pendingFactoryPreset.value = null
-    addPosition.value = null
-    presetPickerOpen.value = false
-    selectedId.value = item.id
-    newControl.value = true
-  } catch (error) {
-    message.value = `Could not add preset: ${error instanceof Error ? error.message : String(error)}`
-  }
-}
-
-async function openPresetPicker() {
-  if (!presetStore) return
-  presetPickerOpen.value = true
-  factoryPresetsLoading.value = true
-  factoryPresetsError.value = ''
-  try {
-    factoryPresetOptions.value = await presetStore.loadFactorySubgrids()
-  } catch (error) {
-    factoryPresetOptions.value = []
-    factoryPresetsError.value = `Factory presets could not be loaded: ${error instanceof Error ? error.message : String(error)}`
-  } finally {
-    factoryPresetsLoading.value = false
-  }
 }
 
 function enterSubgrid(id: string) {
@@ -1031,342 +923,8 @@ watch(routedPadSignalKeys, (keys) => {
   }
 }, { immediate: true, flush: 'sync' })
 
-function routeNote(sourceId: string, output: ParameterOutput, selectedOverride?: Connection | null, onlyConnectionId?: string) {
-  output = { ...output, time: output.time ?? Tone.immediate() }
-  const source = props.layout.items.find((entry) => entry.id === sourceId)
-  if (!source) return
-  const selected = source.type === 'output-selector'
-    ? selectedOverride === undefined ? selectedSelectorWire(modulationLayout.value.connections, source) : selectedOverride
-    : undefined
-  for (const port of props.ownerSettings?.exposedPorts ?? []) {
-    if (onlyConnectionId) continue
-    if (port.kind === 'note' && port.direction === 'output' && port.itemId === sourceId && port.parameterId === output.parameter) {
-      if (source.type === 'output-selector' && !(selected?.targetId === '' && selected.targetParameter === port.id)) continue
-      emit('boundaryOutput', port.id, output)
-    }
-  }
-  for (const connection of props.layout.connections) {
-    if ((onlyConnectionId && connection.id !== onlyConnectionId) ||
-      connection.sourceId !== sourceId || connection.sourceParameter !== output.parameter ||
-      (source.type === 'output-selector' && connection.id !== selected?.id)) continue
-    const target = props.layout.items.find((entry) => entry.id === connection.targetId)
-    const targetParameter = target && inputs(target).find((parameter) => parameter.id === connection.targetParameter)
-    if (!target || !targetParameter) continue
-    if (targetParameter.kind === 'note' && (target.type === 'pad' || target.type === 'instrument-pad' || target.type === 'arpeggiator' || target.type === 'output-selector' || target.type === 'tone-element' || target.type === 'sub-grid')) {
-      const key = `${connection.id}:${output.value}`
-      const previous = activeNotes.get(key)
-      const count = previous?.count ?? 0
-      if (output.on === undefined && (!previous || output.bend === undefined)) continue
-      const time = output.time!
-      noteAudioTimes.set(target.id, { time, sequence: ++noteSequence })
-      if (output.on === undefined) {
-        activeNotes.set(key, { ...previous!, bend: output.bend })
-      } else if (output.on) activeNotes.set(key, { count: count + 1, velocity: output.velocity ?? 100, bend: output.bend, sequence: ++noteSequence })
-      else if (count > 1) activeNotes.set(key, { ...previous!, count: count - 1 })
-      else activeNotes.delete(key)
-      if (output.on && (target.type === 'pad' || target.type === 'instrument-pad')) {
-        handleOutput(target, { parameter: 'velocity', value: output.velocity ?? 100, time: output.time })
-      }
-      if (target.type === 'instrument-pad') {
-        instrumentPadDisplays.get(target.id)?.setPlaybackNotes(receivedNotes(target.id), recordedNotes(target.id), time)
-      }
-      if (target.type === 'sub-grid') {
-        const port = target.settings.exposedPorts.find((entry) => entry.id === connection.targetParameter &&
-          entry.kind === 'note' && entry.direction === 'input')
-        if (port) {
-          const events = boundaryNoteEvents.get(target.id) ?? []
-          events.push({
-            sequence: ++boundaryNoteSequence,
-            portId: port.id,
-            id: JSON.stringify(['wire', connection.id, String(output.value)]),
-            note: output.value,
-            velocity: output.velocity ?? previous?.velocity ?? 100,
-            bend: output.bend ?? (output.on === false ? previous?.bend : undefined),
-            on: output.on,
-            time,
-          })
-          if (events.length > 32) events.splice(0, events.length - 32)
-          boundaryNoteEvents.set(target.id, events)
-        }
-      }
-      if (target.type === 'pad') emit('output', target.id, { parameter: 'note', value: output.value, on: output.on, velocity: output.velocity })
-      if (target.type === 'output-selector') {
-        if (output.on) selectorNotes.set(target.id, output.value)
-        emit('output', target.id, output)
-        routeNote(target.id, output)
-      }
-    }
-  }
-}
-
-function boundaryNotesForSubGrid(id: string): BoundaryNote[] {
-  const notes: BoundaryNote[] = []
-  for (const connection of props.layout.connections) {
-    if (connection.targetId !== id) continue
-    const prefix = `${connection.id}:`
-    for (const [key, active] of activeNotes) {
-      if (!key.startsWith(prefix)) continue
-      notes.push({ id: JSON.stringify(['wire', connection.id, key.slice(prefix.length)]),
-        portId: connection.targetParameter, note: Number(key.slice(prefix.length)), count: active.count,
-        velocity: active.velocity, bend: active.bend })
-    }
-  }
-  for (const [key, active] of boundaryActiveNotes) {
-    if (active.targetId === id) notes.push({ id: JSON.stringify(['boundary', key]), portId: active.targetParameter,
-      note: active.note, count: active.count, velocity: active.velocity, bend: active.bend })
-  }
-  return notes
-}
-
-watch(() => props.boundaryNotes ?? [], (incoming) => {
-  const next = new Map<string, BoundaryNote & { targetId: string; targetParameter: string }>()
-  for (const note of incoming) {
-    const port = props.ownerSettings?.exposedPorts.find((entry) => entry.id === note.portId &&
-      entry.kind === 'note' && entry.direction === 'input')
-    if (!port?.itemId || !port.parameterId) continue
-    next.set(JSON.stringify([note.portId, note.id]), { ...note, targetId: port.itemId, targetParameter: port.parameterId })
-  }
-  for (const key of new Set([...boundaryActiveNotes.keys(), ...next.keys()])) {
-    const before = boundaryActiveNotes.get(key)
-    const after = next.get(key)
-    const target = props.layout.items.find((item) => item.id === (after ?? before)?.targetId)
-    const sameTarget = before && after && before.targetId === after.targetId &&
-      before.targetParameter === after.targetParameter && before.note === after.note
-    const oldCount = sameTarget ? before.count : 0
-    const newCount = sameTarget ? after.count : 0
-    if (before && (!sameTarget || before.count > newCount)) {
-      const oldTarget = props.layout.items.find((item) => item.id === before.targetId)
-      if (oldTarget?.type === 'output-selector') {
-        for (let i = sameTarget ? newCount : 0; i < before.count; i++) {
-          routeNote(oldTarget.id, { parameter: 'note', value: before.note, on: false, velocity: before.velocity })
-        }
-      }
-    }
-    if (!after) { boundaryActiveNotes.delete(key); continue }
-    boundaryActiveNotes.set(key, { ...after,
-      sequence: !sameTarget || after.count > oldCount ? ++noteSequence : before.sequence })
-    if (target?.type === 'output-selector') {
-      for (let i = sameTarget ? oldCount : 0; i < after.count; i++) {
-        routeNote(target.id, { parameter: 'note', value: after.note, on: true, velocity: after.velocity, bend: after.bend })
-      }
-      if (sameTarget && after.count && before.bend !== after.bend && after.bend !== undefined) {
-        routeNote(target.id, { parameter: 'note', value: after.note, bend: after.bend })
-      }
-    }
-    if (target && (target.type === 'pad' || target.type === 'instrument-pad') && after.count > oldCount) {
-      handleOutput(target, { parameter: 'velocity', value: after.velocity })
-    }
-  }
-}, { deep: true, immediate: true, flush: 'sync' })
-
-watch(() => props.boundaryNoteEvents ?? [], (events) => {
-  for (const event of events) {
-    if (event.sequence <= lastBoundaryNoteEvent) continue
-    lastBoundaryNoteEvent = event.sequence
-    const port = props.ownerSettings?.exposedPorts.find((entry) => entry.id === event.portId &&
-      entry.kind === 'note' && entry.direction === 'input')
-    if (!port?.itemId || !port.parameterId) continue
-    const key = JSON.stringify([event.portId, event.id])
-    const previous = boundaryActiveNotes.get(key)
-    const target = props.layout.items.find((item) => item.id === port.itemId)
-    noteAudioTimes.set(port.itemId, { time: event.time, sequence: ++noteSequence })
-    if (event.on === true) {
-      boundaryActiveNotes.set(key, {
-        id: event.id, portId: event.portId, note: event.note,
-        count: (previous?.count ?? 0) + 1, velocity: event.velocity, bend: event.bend,
-        targetId: port.itemId, targetParameter: port.parameterId, sequence: ++noteSequence,
-      })
-    } else if (event.on === false) {
-      if (previous && previous.count > 1) boundaryActiveNotes.set(key, { ...previous, count: previous.count - 1 })
-      else boundaryActiveNotes.delete(key)
-    } else if (previous && event.bend !== undefined) {
-      boundaryActiveNotes.set(key, { ...previous, bend: event.bend })
-    }
-    if (target?.type === 'instrument-pad') {
-      instrumentPadDisplays.get(target.id)?.setPlaybackNotes(receivedNotes(target.id), recordedNotes(target.id), event.time)
-    } else if (target?.type === 'output-selector') {
-      routeNote(target.id, {
-        parameter: 'note', value: event.note, on: event.on, velocity: event.velocity,
-        bend: event.bend, time: event.time,
-      })
-    } else if (target?.type === 'sub-grid') {
-      const nestedPort = target.settings.exposedPorts.find((entry) => entry.id === port.parameterId &&
-        entry.kind === 'note' && entry.direction === 'input')
-      if (nestedPort) {
-        const nestedEvents = boundaryNoteEvents.get(target.id) ?? []
-        nestedEvents.push({
-          ...event, sequence: ++boundaryNoteSequence, portId: nestedPort.id,
-          id: JSON.stringify(['boundary', key]),
-        })
-        if (nestedEvents.length > 32) nestedEvents.splice(0, nestedEvents.length - 32)
-        boundaryNoteEvents.set(target.id, nestedEvents)
-      }
-    }
-  }
-}, { deep: true, immediate: true, flush: 'sync' })
-
-function selectorDestination(item: GridItem) {
-  const wire = selectedSelectorWire(modulationLayout.value.connections, item)
-  const port = wire && selectorPortWires.value.some((entry) => entry.id === wire.id)
-    ? props.ownerSettings?.exposedPorts.find((entry) => entry.id === wire.targetParameter) : undefined
-  if (port) return `Parent / ${port.name}`
-  const target = wire && props.layout.items.find((entry) => entry.id === wire.targetId)
-  const input = target && inputs(target).find((parameter) => parameter.id === wire?.targetParameter)
-  return target && input ? `${target.label} / ${input.label}` : 'No destination'
-}
-
-function numericWireValue(wire: Connection) {
-  const external = resolvedBoundaryNumeric().find((entry) => entry.wire === wire ||
-    (entry.wire.id === wire.id && entry.wire.targetId === wire.targetId && entry.wire.targetParameter === wire.targetParameter))
-  const signal = external?.signal ?? numericSignal(modulationLayout.value, wire, effectiveSignals.value,
-    (id) => displayItems.value.find((entry) => entry.id === id), resolvedBoundaryNumeric(), boundaryOutputSignals)
-  if (!signal) return undefined
-  const offset = modulationOffset(wire, signal)
-  return offset === undefined ? signal.value : selectorNumericValue(wire, signal, normalizeSignal(signal.value, signal.min, signal.max) * 127)
-}
-
-function selectorInputValue(wire: Connection, externalSignal?: BoundaryNumeric['signal']) {
-  const signal = externalSignal ?? numericSignal(modulationLayout.value, wire, effectiveSignals.value,
-    (id) => displayItems.value.find((entry) => entry.id === id), resolvedBoundaryNumeric(), boundaryOutputSignals)
-  if (!signal) return undefined
-  const target = props.layout.items.find((item) => item.id === wire.targetId)
-  const count = modulationLayout.value.connections.filter((connection) => connection.sourceId === wire.targetId).length
-  const base = target?.type === 'output-selector' && count
-    ? ((target.settings.baseIndex ?? target.settings.index) % count + 0.5) * 128 / count : 0
-  return selectorNumericValue(wire, signal, base)
-}
-
-function selectorValue(item: GridItem) {
-  const incoming = props.layout.connections.find((wire) => wire.targetId === item.id && wire.targetParameter !== 'selection') ??
-    resolvedBoundaryNumeric().find((entry) => entry.wire.targetId === item.id && entry.wire.targetParameter === 'value')?.wire
-  if (!incoming && [...boundaryActiveNotes.values()].some((note) => note.targetId === item.id)) {
-    const note = receivedNotes(item.id).at(-1)?.note
-    return note === undefined ? 'No signal' : noteName(note)
-  }
-  if (!incoming) return 'No signal'
-  if (incoming.targetParameter === 'note') {
-    const note = selectorNotes.get(item.id)
-    return note === undefined ? 'No signal' : noteName(note)
-  }
-  const value = numericWireValue(incoming)
-  return value === undefined ? 'No signal' : Number(value.toPrecision(10)).toString()
-}
-
-function setSelectorIndex(item: GridItem, index: number, userInitiated = false) {
-  if (item.type !== 'output-selector') return
-  const count = modulationLayout.value.connections.filter((wire) => wire.sourceId === item.id).length
-  if (userInitiated && count) item.settings.baseIndex = index
-  if (!count || item.settings.index % count === index) return
-  const notes = receivedNotes(item.id)
-  for (const note of notes) for (let i = 0; i < note.count; i++) {
-    routeNote(item.id, { parameter: 'note', value: note.note, on: false, velocity: note.velocity })
-  }
-  item.settings.index = index
-  const selected = selectedSelectorWire(modulationLayout.value.connections, item)
-  if (selected && selected.targetId && userInitiated) {
-    selectorFlash.value = { sourceId: item.id, targetId: selected.targetId, sequence: ++selectorFlashSequence }
-    clearTimeout(selectorFlashTimer)
-    selectorFlashTimer = setTimeout(() => { selectorFlash.value = null }, 900)
-  } else if (!userInitiated && selectorFlash.value?.sourceId === item.id) {
-    clearTimeout(selectorFlashTimer)
-    selectorFlash.value = null
-  }
-  for (const note of notes) for (let i = 0; i < note.count; i++) {
-    routeNote(item.id, { parameter: 'note', value: note.note, on: true, velocity: note.velocity, bend: note.bend })
-  }
-}
-
-function advanceSelector(item: GridItem) {
-  const original = props.layout.items.find((entry) => entry.id === item.id)
-  if (!original || original.type !== 'output-selector') return
-  const count = modulationLayout.value.connections.filter((wire) => wire.sourceId === item.id).length
-  if (count < 2) return
-  setSelectorIndex(original, (original.settings.index + 1) % count, true)
-}
-
-watch(() => props.layout.items.filter((item) => item.type === 'output-selector').map((item) => {
-  const wires = modulationLayout.value.connections.filter((wire) => wire.sourceId === item.id)
-  return { id: item.id, wires, selected: wires[item.settings.index % wires.length] }
-}), (current, previous) => {
-  for (const entry of current) {
-    const old = previous?.find((item) => item.id === entry.id)
-    if (!old || JSON.stringify(old.wires.map((wire) => wire.id)) === JSON.stringify(entry.wires.map((wire) => wire.id)) ||
-      old.selected?.id === entry.selected?.id) continue
-    for (const note of receivedNotes(entry.id)) for (let i = 0; i < note.count; i++) {
-      if (old.selected) routeNote(entry.id, { parameter: 'note', value: note.note, on: false, velocity: note.velocity }, old.selected)
-      if (entry.selected) routeNote(entry.id, { parameter: 'note', value: note.note, on: true, velocity: note.velocity, bend: note.bend }, entry.selected)
-    }
-  }
-}, { flush: 'sync' })
-
-watch(() => props.layout.items.filter((item) => item.type === 'output-selector').map((item) => {
-  const external = resolvedBoundaryNumeric().find((entry) => entry.wire.targetId === item.id && entry.wire.targetParameter === 'selection')
-  const wire = props.layout.connections.find((entry) => entry.targetId === item.id && entry.targetParameter === 'selection') ?? external?.wire
-  const origin = wire && !external ? signalSource(modulationLayout.value, wire) : undefined
-  return { id: item.id, wireId: wire?.id, originId: origin?.id, wire, value: wire && selectorInputValue(wire, external?.signal) }
-}), (current, previous) => {
-  for (const selection of current) {
-    const old = previous?.find((entry) => entry.id === selection.id)
-    if (old && old.wireId === selection.wireId && old.originId === selection.originId && old.value === selection.value) continue
-    const item = props.layout.items.find((entry) => entry.id === selection.id)
-    const count = modulationLayout.value.connections.filter((wire) => wire.sourceId === selection.id).length
-    if (!item || item.type !== 'output-selector' || !count) continue
-    const wire = selection.wire
-    if (selection.value === undefined || !Number.isFinite(selection.value)) {
-      if (wire?.mappingMode === 'mod' && item.settings.baseIndex !== undefined) {
-        setSelectorIndex(item, item.settings.baseIndex % count)
-      }
-      continue
-    }
-    if (wire?.mappingMode === 'mod' && item.settings.baseIndex === undefined) item.settings.baseIndex = item.settings.index
-    const value = Math.max(0, Math.min(127, selection.value))
-    setSelectorIndex(item, Math.min(count - 1, Math.floor(value * count / 128)))
-  }
-}, { immediate: true })
-
-function padActive(id: string) {
-  return props.layout.connections.some((connection) => connection.targetId === id &&
-    [...activeNotes.keys()].some((key) => key.startsWith(`${connection.id}:`))) ||
-    [...boundaryActiveNotes.values()].some((note) => note.targetId === id && note.targetParameter === 'note')
-}
-
-function receivedNotes(id: string): HeldNote[] {
-  const notes = new Map<number, HeldNote>()
-  for (const connection of props.layout.connections) {
-    if (connection.targetId !== id || connection.targetParameter !== 'note') continue
-    const prefix = `${connection.id}:`
-    for (const [key, active] of activeNotes) {
-      if (!key.startsWith(prefix)) continue
-      const note = Number(key.slice(prefix.length))
-      const previous = notes.get(note)
-      notes.set(note, { note, count: (previous?.count ?? 0) + active.count, velocity: active.velocity, bend: active.bend })
-    }
-  }
-  for (const active of boundaryActiveNotes.values()) {
-    if (active.targetId !== id || active.targetParameter !== 'note') continue
-    const previous = notes.get(active.note)
-    notes.set(active.note, { note: active.note, count: (previous?.count ?? 0) + active.count, velocity: active.velocity, bend: active.bend })
-  }
-  return [...notes.values()].sort((a, b) => a.note - b.note)
-}
-
-function receivedToneNotes(id: string): HeldNote[] {
-  const notes: { note: HeldNote; sequence: number }[] = []
-  for (const connection of props.layout.connections) {
-    if (connection.targetId !== id || connection.targetParameter !== 'note') continue
-    const prefix = `${connection.id}:`
-    for (const [key, active] of activeNotes) {
-      if (!key.startsWith(prefix)) continue
-      notes.push({ note: { note: Number(key.slice(prefix.length)), count: active.count,
-        velocity: active.velocity, bend: active.bend }, sequence: active.sequence })
-    }
-  }
-  for (const active of boundaryActiveNotes.values()) {
-    if (active.targetId === id && active.targetParameter === 'note') notes.push({
-      note: { note: active.note, count: active.count, velocity: active.velocity, bend: active.bend }, sequence: active.sequence })
-  }
-  return notes.sort((a, b) => a.sequence - b.sequence).map((entry) => entry.note)
-}
+noteRouting.start()
+selectorRouting.start()
 
 function toggleArpeggiator(id: string) {
   const item = props.layout.items.find((entry) => entry.id === id)
@@ -1457,186 +1015,6 @@ watch(() => JSON.stringify(props.layout.connections), () => {
   audioOnlyLfoCache.clear()
   for (const id of [...bypassedKnobs.keys()]) resetBypassedKnobs(id)
 })
-function connectWire() {
-  const source = sourceItem.value
-  const target = targetItem.value
-  const pending = wireDraft.value
-  const previous = replugConnection.value
-  const connections = otherConnections.value
-  if (!target || !source || !pending || !wireOutput.value || !wireInput.value ||
-    (wireReplug.value && !previous) ||
-    !selectorConnectionsCompatible(props.layout.items, connections, pending) ||
-    createsCycle(connections, source.id, target.id) ||
-    !availableInputs(wireOutput.value).some((option) => option.id === wireInput.value)) {
-    message.value = 'Choose a compatible source that does not create a cycle or duplicate wire.'
-    return
-  }
-  let number = 1
-  while (props.layout.connections.some((connection) => connection.id === `wire-${number}`)) number++
-  const connection = { ...pending, id: previous?.id ?? `wire-${number}` }
-  try {
-    validateAudioRoutes(props.rootLayout ?? props.layout, { layout: props.layout, connections: [...connections, connection] })
-  } catch (error) {
-    if (!(error instanceof AudioRouteError)) throw error
-    message.value = error.message
-    return
-  }
-  if (connection.mappingMode === 'mod') setConnectionMappingMode(props.layout, connection, 'mod')
-  if (previous) {
-    const index = props.layout.connections.indexOf(previous)
-    removeWire(previous)
-    props.layout.connections.splice(index, 0, connection)
-  } else props.layout.connections.push(connection)
-  wirePair.value = null
-  wireReplug.value = null
-  message.value = ''
-}
-
-function selectWirePair(sourceId: string, targetId: string) {
-  if (sourceId === targetId) {
-    if (wireReplug.value) {
-      wireReplug.value = null
-      message.value = 'A wire cannot connect a control to itself.'
-      return
-    }
-    wireFirst.value = sourceId
-    return
-  }
-  wirePair.value = { sourceId, targetId }
-  wireFirst.value = null
-  wireOutput.value = ''
-  wireInput.value = ''
-  message.value = ''
-  const choices = availableOutputs.value
-  if (!choices.length) {
-    wirePair.value = null
-    wireReplug.value = null
-    message.value = 'No compatible connection is available between these controls.'
-  } else if (choices.length === 1) {
-    const output = choices[0]!
-    const targets = availableInputs(output.id)
-    if (targets.length === 1) {
-      wireOutput.value = output.id
-      wireInput.value = targets[0]!.id
-      if (output.kind !== 'number') connectWire()
-    }
-  }
-}
-
-function selectReplugTarget(targetId: string) {
-  const replug = wireReplug.value
-  const connection = replugConnection.value
-  if (!replug || !connection) {
-    wireReplug.value = null
-    message.value = 'The selected wire is no longer available.'
-    return
-  }
-  selectWirePair(replug.end === 'source' ? targetId : connection.sourceId,
-    replug.end === 'target' ? targetId : connection.targetId)
-}
-
-function socketPointerDown(event: PointerEvent, connection: Connection, end: WireEnd) {
-  if (event.button !== 0 || wireDrag.value || !grid.value) return
-  const target = event.currentTarget
-  if (!(target instanceof HTMLElement)) return
-  event.preventDefault()
-  event.stopPropagation()
-  target.setPointerCapture(event.pointerId)
-  const rect = grid.value.getBoundingClientRect()
-  const replug = { id: connection.id, end }
-  wireFirst.value = null
-  wireReplug.value = replug
-  message.value = ''
-  wireDrag.value = { pointerId: event.pointerId, sourceId: end === 'source' ? connection.targetId : connection.sourceId,
-    x: (event.clientX - rect.left) / rect.width * 100, y: (event.clientY - rect.top) / rect.height * 100,
-    startX: event.clientX, startY: event.clientY, replug }
-}
-
-function wirePointerDown(event: PointerEvent, item: GridItem) {
-  if (event.button !== 0 || wireDrag.value) return
-  const target = event.currentTarget
-  if (!(target instanceof HTMLElement) || !grid.value) return
-  event.preventDefault()
-  target.setPointerCapture(event.pointerId)
-  const rect = grid.value.getBoundingClientRect()
-  wireDrag.value = { pointerId: event.pointerId, sourceId: wireFirst.value ?? item.id,
-    x: (event.clientX - rect.left) / rect.width * 100, y: (event.clientY - rect.top) / rect.height * 100,
-    startX: event.clientX, startY: event.clientY }
-}
-
-function wirePointerMove(event: PointerEvent) {
-  if (!wireDrag.value || wireDrag.value.pointerId !== event.pointerId || !grid.value) return
-  const rect = grid.value.getBoundingClientRect()
-  wireDrag.value.x = (event.clientX - rect.left) / rect.width * 100
-  wireDrag.value.y = (event.clientY - rect.top) / rect.height * 100
-}
-
-function wirePointerEnd(event: PointerEvent, cancelled = false) {
-  const drag = wireDrag.value
-  if (!drag || drag.pointerId !== event.pointerId) return
-  wireDrag.value = null
-  if (cancelled) {
-    if (drag.replug) wireReplug.value = null
-    return
-  }
-  if (drag.replug && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return
-  const element = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-wire-id]')
-  const targetId = element instanceof HTMLElement && grid.value?.contains(element) ? element.dataset.wireId : undefined
-  if (drag.replug || wireReplug.value) {
-    if (targetId) selectReplugTarget(targetId)
-    else {
-      wireReplug.value = null
-      message.value = 'Drop the wire on a compatible control; the original connection was kept.'
-    }
-  } else if (targetId) selectWirePair(drag.sourceId, targetId)
-}
-
-function keyboardWire(item: GridItem) {
-  if (wireReplug.value) selectReplugTarget(item.id)
-  else if (!wireFirst.value) wireFirst.value = item.id
-  else selectWirePair(wireFirst.value, item.id)
-}
-
-function selectSocket(connection: Connection, end: WireEnd) {
-  wireFirst.value = null
-  wireReplug.value = { id: connection.id, end }
-  message.value = ''
-}
-
-function cancelReplug() {
-  wireReplug.value = null
-  wirePair.value = null
-  message.value = ''
-}
-
-function removeSelectedWire() {
-  if (replugConnection.value) removeWire(replugConnection.value)
-  cancelReplug()
-}
-
-function socketPosition(connection: Connection, end: WireEnd) {
-  const itemId = end === 'source' ? connection.sourceId : connection.targetId
-  const item = props.layout.items.find((entry) => entry.id === itemId)!
-  const siblings = props.layout.connections.filter((wire) => (end === 'source' ? wire.sourceId : wire.targetId) === itemId)
-  const index = siblings.findIndex((wire) => wire.id === connection.id)
-  return { x: (item.x + item.width * (index + 1) / (siblings.length + 1)) / props.layout.columns * 100,
-    y: (item.y + item.height * (end === 'source' ? 0.88 : 0.12)) / props.layout.rows * 100 }
-}
-
-function wireStartPosition(drag: NonNullable<typeof wireDrag.value>) {
-  const connection = drag.replug && props.layout.connections.find((entry) => entry.id === drag.replug?.id)
-  if (connection && drag.replug) return socketPosition(connection, drag.replug.end === 'source' ? 'target' : 'source')
-  const item = props.layout.items.find((entry) => entry.id === drag.sourceId)!
-  return { x: (item.x + item.width / 2) / props.layout.columns * 100,
-    y: (item.y + item.height / 2) / props.layout.rows * 100 }
-}
-
-function wirePath(start: { x: number; y: number }, end: { x: number; y: number }) {
-  const sag = Math.min(20, 5 + Math.abs(end.x - start.x) * 0.2)
-  const bottom = Math.min(99, Math.max(start.y, end.y) + sag)
-  return `M ${start.x} ${start.y} C ${start.x} ${bottom}, ${end.x} ${bottom}, ${end.x} ${end.y}`
-}
-
 function removeWire(connection: Connection) {
   const prefix = `${connection.id}:`
   for (const [key, note] of activeNotes) if (key.startsWith(prefix)) {
@@ -1646,20 +1024,6 @@ function removeWire(connection: Connection) {
   }
   props.layout.connections.splice(props.layout.connections.indexOf(connection), 1)
   for (const key of activeNotes.keys()) if (key.startsWith(prefix)) activeNotes.delete(key)
-}
-
-function connectionLabel(connection: Connection) {
-  const source = props.layout.items.find((item) => item.id === connection.sourceId)
-  const target = props.layout.items.find((item) => item.id === connection.targetId)
-  return `${source?.label} / ${source && outputs(source).find((parameter) => parameter.id === connection.sourceParameter)?.label} → ${target?.label} / ${target && inputs(target).find((parameter) => parameter.id === connection.targetParameter)?.label}`
-}
-
-function canSetModulationAmount(connection: Connection) {
-  const source = props.layout.items.find((item) => item.id === connection.sourceId)
-  const target = props.layout.items.find((item) => item.id === connection.targetId)
-  return source && target &&
-    outputs(source).some((output) => output.id === connection.sourceParameter && output.kind === 'number') &&
-    inputs(target).some((input) => input.id === connection.targetParameter && input.kind === 'number')
 }
 
 function removeItem() {

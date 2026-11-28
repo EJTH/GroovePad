@@ -13,7 +13,7 @@ import { gridScopes, MAX_GRID_COLUMNS, MAX_GRID_ROWS, type GridLayout, type Tool
 import { loadDefaultProject } from './defaultProject'
 import { DEFAULT_INFO_SCROLL_SPEED, isSavedProject, migrateSavedProject, type Bank } from './project'
 import { loadProjectFromFile, saveProjectToFile } from './saveManager'
-import { loadGridPresets, loadStoredProject, saveGridPresets, saveStoredProject } from './projectStorage'
+import { loadStoredProject, saveStoredProject } from './projectStorage'
 import { replaceSampleInBanks, sampleAssetKey, samplesInBanks, type SampleAsset } from './sampleAssets'
 import { BankEventBus } from './sequencedLoop'
 import { keepScreenAwake } from './screenWakeLock'
@@ -24,7 +24,8 @@ import { isBeta } from './appChannel'
 import { registerSW } from 'virtual:pwa-register'
 import { cloneLayout, copyBankAsSubGrid, type SubGridClipboard } from './subGridClipboard'
 import { controlUpdateTimingKey, createControlUpdateTiming, DEFAULT_CONTROL_UPDATE_INTERVAL, type ControlUpdateInterval } from './controlUpdate'
-import { createBankPreset, createSubgridPreset, exportGridPreset, gridPresetKey, importGridPreset, insertSubgridPreset, loadFactoryGridPreset, matchesPresetFilter, saveNamedGridPreset, sortPresetEntries, type GridPreset, type PresetCategory, type PresetSort, type PresetSortDirection } from './gridPresets'
+import { createBankPreset } from './gridPresets'
+import { useGridPresetLibrary } from './composables/useGridPresetLibrary'
 
 function createLayout(): GridLayout {
   return { columns: 4, rows: 4, items: [], connections: [] }
@@ -281,95 +282,17 @@ const bankCopyMessage = ref('')
 const removeBankOpen = ref(false)
 const importedBanks = ref<Bank[] | null>(null)
 const addBankDialog = ref<'choices' | 'presets' | null>(null)
-const bankPresetSearch = ref('')
-const bankPresetCategory = ref<PresetCategory>('all')
-const bankPresetSort = ref<PresetSort>('name')
-const bankPresetDirection = ref<PresetSortDirection>('asc')
-const factoryBankPresets = ref<GridPreset[]>([])
-const factoryBanksLoading = ref(false)
-const factoryBanksError = ref('')
-let factoryBankRequest = 0
 const presetInput = ref<HTMLInputElement | null>(null)
-const presetsOpen = ref(false)
-const presets = ref<GridPreset[]>([])
-const presetsReady = ref(false)
-const presetError = ref('')
-const presetBusy = ref(false)
-const presetDraft = ref<GridPreset | null>(null)
-const presetName = ref('')
-const presetSaveError = ref('')
-const presetSaving = ref(false)
-const presetNotice = ref('')
-const presetSearch = ref('')
-const presetCategory = ref<PresetCategory>('all')
-const presetSort = ref<PresetSort>('name')
-const presetDirection = ref<PresetSortDirection>('asc')
-const pendingFactoryPreset = ref<GridPreset | null>(null)
-const factoryFiles = import.meta.glob('../presets/*.zip', { query: '?url', import: 'default' }) as Record<string, () => Promise<string>>
-const factoryPresets = Object.entries(factoryFiles).map(([path, load]) => ({
-  name: path.split('/').pop()!.replace(/\.zip$/i, ''),
-  load,
-}))
-const visiblePresets = computed(() => sortPresetEntries([
-  ...presets.value.filter((preset) => matchesPresetFilter(preset.name, presetSearch.value, presetCategory.value, preset.categoryName))
-    .map((preset) => ({ source: 'user' as const, name: preset.name, preset })),
-  ...factoryPresets.filter((preset) => matchesPresetFilter(preset.name, presetSearch.value, presetCategory.value))
-    .map((preset) => ({ source: 'factory' as const, name: preset.name, preset })),
-], presetSort.value, presetDirection.value))
-const visibleBankPresets = computed(() => sortPresetEntries([
-  ...presets.value.filter((preset) => preset.kind === 'bank' &&
-    matchesPresetFilter(preset.name, bankPresetSearch.value, bankPresetCategory.value, preset.categoryName))
-    .map((preset) => ({ source: 'user' as const, name: preset.name, preset })),
-  ...factoryBankPresets.value.filter((preset) =>
-    matchesPresetFilter(preset.name, bankPresetSearch.value, bankPresetCategory.value, preset.categoryName))
-    .map((preset) => ({ source: 'factory' as const, name: preset.name, preset })),
-], bankPresetSort.value, bankPresetDirection.value))
-let presetQueue = Promise.resolve()
-
-async function initializePresets() {
-  try {
-    presets.value = await loadGridPresets()
-    presetsReady.value = true
-  } catch (error) {
-    presetError.value = `Preset library could not be loaded: ${error instanceof Error ? error.message : String(error)}`
-  }
-}
-
-async function updatePresets(update: (current: GridPreset[]) => GridPreset[]) {
-  if (!presetsReady.value) throw new Error('The preset library is not available.')
-  const operation = presetQueue.then(async () => {
-    const next = update(presets.value)
-    await saveGridPresets(next)
-    presets.value = next
-  })
-  presetQueue = operation.catch(() => {})
-  await operation
-}
-
-provide(gridPresetKey, {
-  presets,
-  pendingFactoryPreset,
-  saveSubgrid(item, scope) {
-    try {
-      openPresetSave(createSubgridPreset(item, scope))
-    } catch (error) {
-      presetNotice.value = `Could not prepare preset: ${error instanceof Error ? error.message : String(error)}`
-    }
-  },
-  insertSubgrid: insertSubgridPreset,
-  async loadFactorySubgrids() {
-    const loaded = await Promise.all(factoryPresets.map(async (preset) => ({
-      ...await loadFactoryGridPreset(preset.load), name: preset.name, categoryName: preset.name,
-    })))
-    return loaded.filter((preset) => preset.kind === 'subgrid')
-  },
-})
-
-function openPresetSave(preset: GridPreset) {
-  presetName.value = preset.name
-  presetSaveError.value = ''
-  presetDraft.value = preset
-}
+const {
+  bankPresetSearch, bankPresetCategory, bankPresetSort, bankPresetDirection,
+  factoryBanksLoading, factoryBanksError,
+  presetsOpen, presetsReady, presetError, presetBusy,
+  presetDraft, presetName, presetSaveError, presetSaving, presetNotice,
+  presetSearch, presetCategory, presetSort, presetDirection, pendingFactoryPreset,
+  visiblePresets, visibleBankPresets,
+  initializePresets, openPresetSave, savePreset, loadPresetFile: importPresetFile,
+  loadFactoryPreset, prepareSubgridPreset, downloadPreset, deletePreset, openBankPresetPicker: loadBankPresets,
+} = useGridPresetLibrary({ bankSettings, addImportedBank, tool })
 
 function saveBankPreset() {
   if (!bankSettings.value) return
@@ -380,96 +303,13 @@ function saveBankPreset() {
   }
 }
 
-async function savePreset() {
-  const preset = presetDraft.value
-  if (!preset || presetSaving.value) return
-  presetSaving.value = true
-  presetSaveError.value = ''
-  try {
-    await updatePresets((current) => saveNamedGridPreset(current, preset, presetName.value))
-    presetNotice.value = `Preset "${presetName.value.trim()}" saved.`
-    presetDraft.value = null
-  } catch (error) {
-    presetSaveError.value = `Could not save preset: ${error instanceof Error ? error.message : String(error)}`
-  } finally {
-    presetSaving.value = false
-  }
-}
-
-async function addPresetFile(file: File) {
-  const preset = { ...await importGridPreset(file), categoryName: file.name }
-  await updatePresets((current) => [...current, preset])
-}
-
 async function loadPresetFile(event: Event) {
   const input = event.target
   if (!(input instanceof HTMLInputElement)) return
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
-  presetBusy.value = true
-  presetError.value = ''
-  try {
-    await addPresetFile(file)
-  } catch (error) {
-    presetError.value = `Preset could not be imported: ${error instanceof Error ? error.message : String(error)}`
-  } finally {
-    presetBusy.value = false
-  }
-}
-
-async function loadFactoryPreset(factory: (typeof factoryPresets)[number], destination: 'project' | 'library') {
-  presetBusy.value = true
-  presetError.value = ''
-  try {
-    const preset = { ...await loadFactoryGridPreset(factory.load), name: factory.name, categoryName: factory.name }
-    if (destination === 'library') {
-      await updatePresets((current) => saveNamedGridPreset(current, preset, preset.name))
-      presetNotice.value = `Preset "${preset.name}" added to your library.`
-    } else if (preset.kind === 'bank') {
-      addImportedBank(preset.project.banks[0]!)
-      presetsOpen.value = false
-    } else {
-      prepareSubgridPreset(preset)
-    }
-  } catch (error) {
-    presetError.value = `Factory preset could not be loaded: ${error instanceof Error ? error.message : String(error)}`
-  } finally {
-    presetBusy.value = false
-  }
-}
-
-function prepareSubgridPreset(preset: GridPreset) {
-  pendingFactoryPreset.value = preset
-  tool.value = 'edit'
-  presetsOpen.value = false
-  presetNotice.value = `Choose an empty cell, then Add preset, to place "${preset.name}".`
-}
-
-async function downloadPreset(preset: GridPreset) {
-  presetBusy.value = true
-  presetError.value = ''
-  try {
-    const url = URL.createObjectURL(await exportGridPreset(preset))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `${(preset.categoryName ?? preset.name).replace(/\.zip$/i, '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'preset'}.zip`
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 60000)
-  } catch (error) {
-    presetError.value = `Preset could not be exported: ${error instanceof Error ? error.message : String(error)}`
-  } finally {
-    presetBusy.value = false
-  }
-}
-
-async function deletePreset(preset: GridPreset) {
-  if (!window.confirm(`Delete preset "${preset.name}" from this browser?`)) return
-  try {
-    await updatePresets((current) => current.filter((entry) => entry.id !== preset.id))
-  } catch (error) {
-    presetError.value = `Preset could not be deleted: ${error instanceof Error ? error.message : String(error)}`
-  }
+  await importPresetFile(file)
 }
 const workspaceRevision = ref(0)
 let longPressTimer: number | undefined
@@ -515,22 +355,9 @@ function editBank(bank?: Bank) {
   bankCopyMessage.value = ''
 }
 
-async function openBankPresetPicker() {
-  const request = ++factoryBankRequest
+function openBankPresetPicker() {
   addBankDialog.value = 'presets'
-  factoryBanksLoading.value = true
-  factoryBanksError.value = ''
-  const results = await Promise.allSettled(factoryPresets.map(async (factory) => ({
-    ...await loadFactoryGridPreset(factory.load), name: factory.name, categoryName: factory.name,
-  })))
-  if (request !== factoryBankRequest) return
-  factoryBankPresets.value = results.flatMap((result) =>
-    result.status === 'fulfilled' && result.value.kind === 'bank' ? [result.value] : [])
-  const failures = results.flatMap((result, index) => result.status === 'rejected'
-    ? [`${factoryPresets[index]!.name}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`]
-    : [])
-  if (failures.length) factoryBanksError.value = `Some factory presets could not be loaded: ${failures.join('; ')}`
-  factoryBanksLoading.value = false
+  void loadBankPresets()
 }
 
 function copyBank() {

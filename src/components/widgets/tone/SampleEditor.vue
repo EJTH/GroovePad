@@ -183,7 +183,7 @@ async function startRecording() {
     microphone = stream
     const context = new AudioContext()
     recordingContext = context
-    await context.audioWorklet.addModule(new URL('../audio/recording-processor.js', import.meta.url).href)
+    await context.audioWorklet.addModule(new URL('../../../audio/recording-processor.js', import.meta.url).href)
     if (disposed) return
     await context.resume()
     if (disposed) return
