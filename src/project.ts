@@ -177,6 +177,8 @@ function isItem(value: unknown): value is GridItem {
         (s.showBypass === undefined || typeof s.showBypass === 'boolean') &&
         within(s.cutoff, 20, 20000) && within(s.gain, 0, 2) &&
         within(s.delayTime, 0, 5) && within(s.feedback, 0, 1) &&
+        (s.delaySync === undefined || typeof s.delaySync === 'boolean') &&
+        (s.delayDivision === undefined || oneOf(s.delayDivision, [...tempoDivisions])) &&
         within(s.decay, 0.01, 10) && within(s.attack, 0.001, 5) &&
         within(s.sustain, 0, 1) &&
         within(s.release, 0.01, 10) &&
@@ -398,7 +400,7 @@ export function isSavedProject(value: unknown): value is SavedProject {
     (value.infoScrollSpeed !== undefined && !within(value.infoScrollSpeed, MIN_INFO_SCROLL_SPEED, MAX_INFO_SCROLL_SPEED)) ||
     (value.recordingFormat !== undefined && !oneOf(value.recordingFormat, RECORDING_FORMATS.map((format) => format.id))) ||
     (value.controlUpdateInterval !== undefined && !CONTROL_UPDATE_INTERVALS.some((interval) => interval === value.controlUpdateInterval)) ||
-    !Array.isArray(value.banks) || !value.banks.length) return false
+    !Array.isArray(value.banks) || (!value.banks.length && value.selectedBankId !== '')) return false
   if (value.assets !== undefined && (!Array.isArray(value.assets) ||
     !value.assets.every((asset: unknown) => object(asset) && typeof asset.name === 'string' &&
       typeof asset.source === 'string' && /^data:[^,]*;base64,/.test(asset.source)) ||
@@ -414,5 +416,5 @@ export function isSavedProject(value: unknown): value is SavedProject {
   if (!value.banks.every((bank: unknown) => object(bank) && typeof bank.id === 'string' && !!bank.id &&
     typeof bank.title === 'string' && typeof bank.icon === 'string' && color(bank.color) && isLayout(bank.layout))) return false
   const ids = value.banks.map((bank: Bank) => bank.id)
-  return new Set(ids).size === ids.length && ids.includes(value.selectedBankId)
+  return new Set(ids).size === ids.length && (ids.length ? ids.includes(value.selectedBankId) : value.selectedBankId === '')
 }

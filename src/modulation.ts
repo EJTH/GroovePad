@@ -171,15 +171,19 @@ export function numericContribution(
 ): { absolute?: number; adjustment?: number } {
   const offset = modulationOffset(wire, signal)
   const span = max - min
+  const syncedDelay = target.type === 'tone-element' && target.settings.elementType === 'delay' &&
+    target.settings.delaySync && wire.targetParameter === 'delayTime'
   if (wire.mappingMode === 'abs' || (!boundary && !hasMapping(wire) && absoluteToneKnob(target, signal.source))) {
-    return { absolute: absoluteMappingValue(wire, signal, min, max) }
+    const value = absoluteMappingValue(wire, signal, min, max)
+    return syncedDelay ? { adjustment: value } : { absolute: value }
   }
   if (offset !== undefined) return { adjustment: offset * span }
   if (signal.source.type === 'knob') return { adjustment: signal.value }
   if (signal.source.type === 'mod-wheel' && signal.source.settings.autoCenter) {
     return { adjustment: signal.value * span }
   }
-  return { absolute: min + normalizeSignal(signal.value, signal.min, signal.max) * span }
+  const value = min + normalizeSignal(signal.value, signal.min, signal.max) * span
+  return syncedDelay ? { adjustment: value } : { absolute: value }
 }
 
 export function selectorNumericValue(wire: Connection, signal: NumericSignal, modBase: number): number {
@@ -368,7 +372,13 @@ export function effectiveControls(layout: GridLayout, signals: ReadonlyMap<strin
         if (contribution.absolute !== undefined) absolute = contribution.absolute
         if (contribution.adjustment !== undefined) adjustment += contribution.adjustment
       }
-      if (driven) setInput(writableItem(), input, Math.max(input.min, Math.min(input.max, (absolute ?? base) + adjustment)))
+      if (driven) {
+        const syncedDelay = item.type === 'tone-element' && item.settings.elementType === 'delay' &&
+          item.settings.delaySync && input.id === 'delayTime'
+        const min = syncedDelay ? base - 5 : input.min
+        const max = syncedDelay ? base + 5 : input.max
+        setInput(writableItem(), input, Math.max(min, Math.min(max, (absolute ?? base) + adjustment)))
+      }
     }
     resolving.delete(id)
     resolved.set(id, item)

@@ -3,7 +3,7 @@
 
 import { BlobReader, TextWriter, ZipReader } from '@zip.js/zip.js'
 import type { InjectionKey, Ref } from 'vue'
-import { gridScopes, type GridItem } from './grid'
+import { gridScopes, type GridItem, type GridLayout } from './grid'
 import { isSavedProject, type Bank, type SavedProject } from './project'
 import { samplesInBanks } from './sampleAssets'
 import { cloneLayout } from './subGridClipboard'
@@ -153,8 +153,21 @@ export async function importGridPreset(blob: Blob): Promise<GridPreset> {
   return preset
 }
 
+function omitRecordedLoopSequences(layout: GridLayout): void {
+  for (const item of layout.items) {
+    if (item.type === 'sequenced-loop') {
+      for (const notes of Object.values(item.settings.clips)) notes.length = 0
+      for (const events of Object.values(item.settings.automation)) events.length = 0
+    } else if (item.type === 'sub-grid') {
+      omitRecordedLoopSequences(item.settings.layout)
+    }
+  }
+}
+
 export async function loadFactoryGridPreset(load: () => Promise<string>): Promise<GridPreset> {
   const response = await fetch(await load())
   if (!response.ok) throw new Error(`Download failed (${response.status}).`)
-  return importGridPreset(await response.blob())
+  const preset = await importGridPreset(await response.blob())
+  for (const bank of preset.project.banks) omitRecordedLoopSequences(bank.layout)
+  return preset
 }

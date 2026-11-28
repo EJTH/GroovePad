@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { GridItem, ToneElementSettings } from '../../../grid'
 import NumericSetting from '../../UI/NumericSetting.vue'
+import { tempoDivisions } from '../../../parameters'
 import ToneOscillatorSettingsPanel from './ToneOscillatorSettingsPanel.vue'
 import ToneNoiseSettingsPanel from './ToneNoiseSettingsPanel.vue'
 import ToneEnvelopeSettingsPanel from './ToneEnvelopeSettingsPanel.vue'
@@ -54,7 +55,13 @@ function changeShowBypass(settings: ToneElementSettings, event: Event) {
   <NumericSetting v-model="liveItem.settings.gain" label="Gain" :min="0" :max="2" :step="0.01" />
 </template>
 <template v-else-if="liveItem.settings.elementType === 'delay'">
-  <NumericSetting v-model="liveItem.settings.delayTime" label="Delay time (s)" :min="0" :max="5" :step="0.01" />
+  <label class="inline-checkbox"><input type="checkbox" v-model="liveItem.settings.delaySync" /> Sync to tempo</label>
+  <label v-if="liveItem.settings.delaySync">Delay division
+    <select :value="liveItem.settings.delayDivision ?? '1/8'" @change="liveItem.settings.delayDivision = ($event.target as HTMLSelectElement).value as ToneElementSettings['delayDivision']">
+      <option v-for="division in tempoDivisions" :key="division" :value="division">{{ division }}</option>
+    </select>
+  </label>
+  <NumericSetting v-else v-model="liveItem.settings.delayTime" label="Delay time (s)" :min="0" :max="5" :step="0.01" />
   <NumericSetting v-model="liveItem.settings.feedback" label="Feedback" :min="0" :max="1" :step="0.01" />
   <NumericSetting v-model="liveItem.settings.gain" label="Wet level" :min="0" :max="1" :step="0.01" />
 </template>

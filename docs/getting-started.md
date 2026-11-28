@@ -2,7 +2,7 @@
 
 ## Open the workspace
 
-When GroovePad starts, it loads the saved local project. If no saved project exists, it loads the default project template. Audio is started by the first user interaction required by the browser.
+When GroovePad starts, it loads the saved local project. If no saved project exists, it loads the welcome demo project. Audio is started by the first user interaction required by the browser.
 
 The workspace is organised as:
 
@@ -11,7 +11,7 @@ The workspace is organised as:
 3. The selected bank's grid in the main workspace.
 4. Optional dialogs for project, bank, control, and asset settings.
 
-Open **Menu → User Manual** for the documentation, or **Menu → About** for the app version, license information, and related links.
+Open **Menu → User Manual** for the documentation, or **Menu → About** for the app version, license information, and a link to load the demo project again.
 
 ![Main transport and grid view](./images/main-workspace.png)
 

@@ -18,8 +18,8 @@ Sample Hit is suited to drums, one-shots, vocal fragments, and chopped phrases.
 
 ### Trigger behaviour
 
-- **Once** plays the selected region once.
-- **Loop** repeats the region while the control is held or toggled.
+- **Once** plays the selected region at most once; releasing the pad or a connected note starts the envelope release.
+- **Loop** repeats the region while the control is held or toggled. With no cuts, it loops the entire selected region.
 - **Back-and-forth** alternates playback direction on each loop.
 - **Reverse** plays the region backwards.
 - **Polyphony** controls how many overlapping voices can play.

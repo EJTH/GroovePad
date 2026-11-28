@@ -50,7 +50,7 @@ export function useGridPresetLibrary(options: {
   const presetSort = ref<PresetSort>('name')
   const presetDirection = ref<PresetSortDirection>('asc')
   const pendingFactoryPreset = ref<GridPreset | null>(null)
-  const factoryFiles = import.meta.glob('../presets/*.zip', { query: '?url', import: 'default' }) as Record<string, () => Promise<string>>
+  const factoryFiles = import.meta.glob('../../presets/*.zip', { query: '?url', import: 'default' }) as Record<string, () => Promise<string>>
   const factoryPresets: FactoryPreset[] = Object.entries(factoryFiles).map(([path, load]) => ({
     name: path.split('/').pop()!.replace(/\.zip$/i, ''),
     load,

@@ -16,6 +16,7 @@ interface Voice {
   startedAt: number
   looping: boolean
   released: boolean
+  autoReleaseAt?: number
   retired?: Set<Tone.ToneBufferSource>
   loopPlan?: { plan: HitLoopPlan; reversed?: AudioBuffer; lastTime: number; elapsedFrames: number; rate: number }
 }
@@ -67,7 +68,7 @@ export abstract class SamplePlayer implements InstrumentInstance {
     if (!this.buffer.loaded) {
       await this.prepare()
     }
-    if (this.disposed || chokeGeneration !== this.chokeGeneration || (looping && generation !== this.generation) ||
+    if (this.disposed || chokeGeneration !== this.chokeGeneration || generation !== this.generation ||
       (id !== undefined && noteGeneration !== (this.noteGenerations.get(id) ?? 0))) return
 
     const loop = this.type === 'sample-loop' && 'loopStart' in this.params ? this.params : undefined
@@ -152,9 +153,11 @@ export abstract class SamplePlayer implements InstrumentInstance {
     if (looping) player.start(now, offset)
     else player.start(now, offset, length)
     if (looping) envelope.triggerAttack(now, velocity / 127)
-    else envelope.triggerAttackRelease(
-      oneShotGateDuration(length / rate, this.params.envelope.attack, this.params.envelope.release), now, velocity / 127,
-    )
+    else {
+      const duration = oneShotGateDuration(length / rate, this.params.envelope.attack, this.params.envelope.release)
+      voice.autoReleaseAt = now + duration
+      envelope.triggerAttackRelease(duration, now, velocity / 127)
+    }
   }
 
   updateParameters(params: SampleHitParams | SampleLoopParams): void {
@@ -235,7 +238,12 @@ export abstract class SamplePlayer implements InstrumentInstance {
         voice.player.stop(now)
         continue
       }
-      if (!voice.looping || voice.released) continue
+      if (voice.released) continue
+      if (!voice.looping) {
+        voice.released = true
+        if (voice.autoReleaseAt !== undefined && now < voice.autoReleaseAt) voice.envelope.triggerRelease(now)
+        continue
+      }
       voice.released = true
       if (voice.loopPlan) {
         const { plan, reversed, lastTime, elapsedFrames, rate } = voice.loopPlan

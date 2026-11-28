@@ -6,7 +6,7 @@ A bank is a named, coloured workspace containing its own grid layout and control
 
 The bank selector uses the available width for its buttons, with up to eight per row at every screen size.
 
-Long-press or right-click a bank tab to open its settings. Choose **Add Bank** from the menu, or the **+** button beside the bank tabs in Edit mode, to create a blank bank, add a personal or factory bank preset, or import a bank from a file. The menu can also remove the current bank. At least one bank is always retained.
+Long-press or right-click a bank tab to open its settings. Choose **Add Bank** from the menu, or the **+** button beside the bank tabs in Edit mode, to create a blank bank, add a personal or factory bank preset, or import a bank from a file. Remove a bank from its settings or remove the current bank from the menu. Removing the last bank leaves an empty workspace in Edit mode, where you can add a new bank.
 
 ![Bank tabs and grid workspace](./images/bank-workspace.png)
 
@@ -17,7 +17,7 @@ Choose **Edit** in the toolbar. In edit mode:
 1. Click an empty cell to add a control.
 2. Click a control to open its settings.
 3. Drag a control to move it, or use its resize handle to resize it. Dropping onto another control offers to swap them.
-4. Remove a control from its settings.
+4. Remove a control from its settings and confirm the removal. Its contents and connections are also removed.
 
 Choose **Duplicate controls** in the toolbar and drag a control to an empty space to duplicate it. The copy must fit without overlapping another control and does not include its external wires. Duplicated Sequenced Loop controls are disarmed. The tool also works inside SubGrids.
 
@@ -56,6 +56,8 @@ For filter, gain, delay and reverb, choose **Bypass effect** under **Tap action*
 
 In Volume mode, delay and reverb sliders adjust the wet level from fully dry (0%) to fully wet (100%). Their buttons bypass or enable the effect without changing the wet level.
 
+For delay, enable **Sync to tempo** and choose a note division to follow the project tempo, even when the transport is stopped. Delay-time wires add an offset of up to five seconds in either direction; the resulting delay cannot be negative. Disable sync to return to the saved delay time in seconds.
+
 ## Importing banks
 
 Banks can be imported from JSON, ZIP, or GPZ files. A project archive may contain multiple banks, in which case GroovePad asks which bank to import. A bank with loop or automation references to other banks must be imported as part of the complete project so those references are preserved.
@@ -68,7 +70,7 @@ Open **Preset library** from the menu to add a preset to the project, export or 
 
 Use the search, category and sort controls to find presets. Names beginning with `FX-` are Effects, names beginning with `INST-` are Instruments, and all others are Other. Imported and factory presets use the ZIP filename; presets saved in the app use their preset name. Prefixes are case-insensitive.
 
-Factory presets are ZIP files supplied in the repository's `presets` directory at build time; adding one to your library may require an internet connection.
+Factory presets are ZIP files supplied in the repository's `presets` directory at build time; adding one to your library may require an internet connection. Recorded loop notes and automation are omitted when a factory preset is loaded, while loop controls are kept. Importing a preset ZIP as a personal preset preserves its recorded sequences.
 
 [← Previous: Transport and project management](./transport-and-projects.md) · [Next: Controls and modulation →](./controls-and-modulation.md)
 

@@ -11,8 +11,8 @@ import ToastMessage from './components/UI/ToastMessage.vue'
 import ToolBar from './components/ToolBar.vue'
 import PresetFilters from './components/PresetFilters.vue'
 import { gridScopes, MAX_GRID_COLUMNS, MAX_GRID_ROWS, type GridLayout, type ToolMode, type RepeatDivision } from './grid'
-import { loadDefaultProject } from './defaultProject'
-import { DEFAULT_INFO_SCROLL_SPEED, isSavedProject, migrateSavedProject, type Bank } from './project'
+import { loadDefaultProject, loadWelcomeProject, TemplateFetchError } from './defaultProject'
+import { DEFAULT_INFO_SCROLL_SPEED, isSavedProject, migrateSavedProject, type Bank, type SavedProject } from './project'
 import { loadProjectFromFile, saveProjectToFile } from './saveManager'
 import { loadStoredProject, saveStoredProject } from './projectStorage'
 import { replaceSampleInBanks, sampleAssetKey, samplesInBanks, type SampleAsset } from './sampleAssets'
@@ -86,7 +86,7 @@ async function initializeStorage() {
   storageReady.value = false
   storageBlocked.value = false
   storageError.value = ''
-  let loadingDefault = false
+  let loadingWelcome = false
   try {
     let data = await loadStoredProject()
     if (!data) {
@@ -101,11 +101,12 @@ async function initializeStorage() {
       }
     }
     if (!data) {
-      loadingDefault = true
-      data = await loadDefaultProject()
+      loadingWelcome = true
+      data = await loadWelcomeProject()
     }
     banks.value = data.banks
     selectedBankId.value = data.selectedBankId
+    if (!data.banks.length) tool.value = 'edit'
     bpm.value = data.bpm
     controlUpdateInterval.value = data.controlUpdateInterval ?? DEFAULT_CONTROL_UPDATE_INTERVAL
     infoText.value = data.infoText ?? ''
@@ -115,7 +116,7 @@ async function initializeStorage() {
     for (const asset of samplesInBanks(data.banks)) addAsset(asset)
   } catch (error) {
     storageBlocked.value = true
-    storageError.value = `${loadingDefault ? 'Default project' : 'Local project'} could not be loaded: ${error instanceof Error ? error.message : String(error)}. Saved data has not been overwritten.`
+    storageError.value = `${loadingWelcome ? 'Welcome project' : 'Local project'} could not be loaded: ${error instanceof Error ? error.message : String(error)}. Saved data has not been overwritten.`
   } finally {
     await nextTick()
     storageReady.value = true
@@ -138,6 +139,10 @@ function saveLocalProject() {
 
 function replaceInvalidProject() {
   storageBlocked.value = false
+  if (!banks.value.length) {
+    selectedBankId.value = ''
+    tool.value = 'edit'
+  }
   saveLocalProject()
 }
 
@@ -197,7 +202,7 @@ onMounted(() => {
   stopKeepingScreenAwake = keepScreenAwake(document, navigator)
   registerUpdates()
 })
-const selectedBank = computed(() => banks.value.find((bank) => bank.id === selectedBankId.value)!)
+const selectedBank = computed(() => banks.value.find((bank) => bank.id === selectedBankId.value))
 const bankEvents = new BankEventBus()
 const menuOpen = ref(false)
 const tool = ref<ToolMode>(null)
@@ -281,6 +286,8 @@ const bankSettings = computed(() => banks.value.find((bank) => bank.id === bankS
 const subGridClipboard = ref<SubGridClipboard | null>(null)
 const bankCopyMessage = ref('')
 const removeBankOpen = ref(false)
+const removeBankTargetId = ref<string | null>(null)
+const removeBankTarget = computed(() => banks.value.find((bank) => bank.id === removeBankTargetId.value) ?? null)
 const importedBanks = ref<Bank[] | null>(null)
 const addBankDialog = ref<'choices' | 'presets' | null>(null)
 const presetInput = ref<HTMLInputElement | null>(null)
@@ -388,13 +395,37 @@ function closeBankSettings() {
   bankSettingsId.value = null
 }
 
-function removeCurrentBank() {
-  if (banks.value.length <= 1) return
-  const index = banks.value.findIndex((bank) => bank.id === selectedBankId.value)
-  if (index < 0) return
-  banks.value.splice(index, 1)
-  selectedBankId.value = banks.value[Math.min(index, banks.value.length - 1)]!.id
+function openRemoveBank(bankId: string) {
+  if (!banks.value.some((bank) => bank.id === bankId)) return
+  removeBankTargetId.value = bankId
+  removeBankOpen.value = true
+}
+
+function closeRemoveBank() {
   removeBankOpen.value = false
+  removeBankTargetId.value = null
+}
+
+function removeTargetBank() {
+  const bank = removeBankTarget.value
+  if (!banks.value.length || !bank) {
+    closeRemoveBank()
+    return
+  }
+  const index = banks.value.findIndex((entry) => entry.id === bank.id)
+  if (index < 0) {
+    closeRemoveBank()
+    return
+  }
+  banks.value.splice(index, 1)
+  if (!banks.value.length) {
+    selectedBankId.value = ''
+    tool.value = 'edit'
+  } else if (selectedBankId.value === bank.id) {
+    selectedBankId.value = banks.value[Math.min(index, banks.value.length - 1)]!.id
+  }
+  if (bankSettingsId.value === bank.id) bankSettingsId.value = null
+  closeRemoveBank()
 }
 
 function beginBankPress(event: PointerEvent, bank: Bank) {
@@ -459,27 +490,33 @@ async function loadProject(event: Event) {
   try {
     const project = await loadProjectFromFile(file)
     if (!window.confirm('Replace the current project with the loaded project?')) return
-    gridSettingsOpen.value = false
-    bankSettingsId.value = null
-    banks.value = project.banks
-    subGridClipboard.value = null
-    pendingFactoryPreset.value = null
-    selectedBankId.value = project.selectedBankId
-    bpm.value = project.bpm
-    controlUpdateInterval.value = project.controlUpdateInterval ?? DEFAULT_CONTROL_UPDATE_INTERVAL
-    infoText.value = project.infoText ?? ''
-    infoScrollSpeed.value = project.infoScrollSpeed ?? DEFAULT_INFO_SCROLL_SPEED
-    recordingFormat.value = project.recordingFormat ?? defaultRecordingFormat
-    assets.value = project.assets ?? []
-    for (const asset of samplesInBanks(project.banks)) addAsset(asset)
-    workspaceRevision.value++
-    storageBlocked.value = false
-    saveLocalProject()
+    replaceProject(project)
   } catch (error) {
     projectError.value = `Project could not be loaded: ${error instanceof Error ? error.message : String(error)}`
   } finally {
     busy.value = false
   }
+}
+
+function replaceProject(project: SavedProject) {
+  gridSettingsOpen.value = false
+  bankSettingsId.value = null
+  closeRemoveBank()
+  banks.value = project.banks
+  if (!project.banks.length) tool.value = 'edit'
+  subGridClipboard.value = null
+  pendingFactoryPreset.value = null
+  selectedBankId.value = project.selectedBankId
+  bpm.value = project.bpm
+  controlUpdateInterval.value = project.controlUpdateInterval ?? DEFAULT_CONTROL_UPDATE_INTERVAL
+  infoText.value = project.infoText ?? ''
+  infoScrollSpeed.value = project.infoScrollSpeed ?? DEFAULT_INFO_SCROLL_SPEED
+  recordingFormat.value = project.recordingFormat ?? defaultRecordingFormat
+  assets.value = project.assets ?? []
+  for (const asset of samplesInBanks(project.banks)) addAsset(asset)
+  workspaceRevision.value++
+  storageBlocked.value = false
+  saveLocalProject()
 }
 
 async function loadBank(event: Event) {
@@ -539,24 +576,32 @@ async function newProject() {
   projectError.value = ''
   try {
     const project = await loadDefaultProject()
-    gridSettingsOpen.value = false
-    bankSettingsId.value = null
-    banks.value = project.banks
-    subGridClipboard.value = null
-    pendingFactoryPreset.value = null
-    selectedBankId.value = project.selectedBankId
-    bpm.value = project.bpm
-    controlUpdateInterval.value = project.controlUpdateInterval ?? DEFAULT_CONTROL_UPDATE_INTERVAL
-    infoText.value = project.infoText ?? ''
-    infoScrollSpeed.value = project.infoScrollSpeed ?? DEFAULT_INFO_SCROLL_SPEED
-    recordingFormat.value = project.recordingFormat ?? defaultRecordingFormat
-    assets.value = project.assets ?? []
-    for (const asset of samplesInBanks(project.banks)) addAsset(asset)
-    workspaceRevision.value++
-    storageBlocked.value = false
-    saveLocalProject()
+    replaceProject(project)
   } catch (error) {
-    projectError.value = `Default project could not be loaded: ${error instanceof Error ? error.message : String(error)}`
+    if (error instanceof TemplateFetchError) {
+      replaceProject({
+        version: 1, bpm: 120, selectedBankId: 'A',
+        banks: [{ id: 'A', title: 'Bank 1', icon: '▦', color: '#b8d986', layout: createLayout() }],
+      })
+      tool.value = 'edit'
+      projectError.value = `${error.message}. Started an empty project in edit mode.`
+    } else {
+      projectError.value = `Default project could not be loaded: ${error instanceof Error ? error.message : String(error)}`
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function loadDemoProject() {
+  if (!window.confirm('Load the demo project? The current project will be replaced.')) return
+  aboutOpen.value = false
+  busy.value = true
+  projectError.value = ''
+  try {
+    replaceProject(await loadWelcomeProject())
+  } catch (error) {
+    projectError.value = `Demo project could not be loaded: ${error instanceof Error ? error.message : String(error)}`
   } finally {
     busy.value = false
   }
@@ -575,7 +620,7 @@ onUnmounted(() => {
 
 <template>
   <p v-if="!storageReady" role="status">Loading project...</p>
-  <div v-else-if="!selectedBank" class="storage-error" role="alert">
+  <div v-else-if="storageBlocked" class="storage-error" role="alert">
     {{ storageError }}
     <p v-if="projectError">{{ projectError }}</p>
     <button type="button" @click="initializeStorage">Retry</button>
@@ -617,7 +662,7 @@ onUnmounted(() => {
               <div ref="infoScroll" class="display-info-scroll" :style="{ animationDuration: `${infoScrollDuration}s` }">{{ infoText }}</div>
             </div>
           </div>
-          <div class="display-bank" :class="{ 'mode-indicator': tool }" :title="toolLabel || selectedBank.title">{{ toolLabel || selectedBank.title }}</div>
+          <div class="display-bank" :class="{ 'mode-indicator': tool }" :title="toolLabel || selectedBank?.title || 'No bank'">{{ toolLabel || selectedBank?.title || 'No bank' }}</div>
         </div>
 
         <div class="beat-controls">
@@ -657,7 +702,7 @@ onUnmounted(() => {
           <nav id="main-menu" class="menu" aria-label="Main menu">
             <div class="brand">GroovePad<span>.io</span> <span class="brand-version">v{{ version }}</span></div>
             <p>Project</p>
-            <button type="button" @click="newProject(); menuOpen = false">New project</button>
+            <button type="button" :disabled="busy" @click="newProject(); menuOpen = false">New project</button>
             <button type="button" :disabled="busy" @click="projectInput?.click(); menuOpen = false">Load project</button>
             <button type="button" :disabled="busy" @click="saveProject(); menuOpen = false">Save project</button>
             <button type="button" @click="assetsOpen = true; menuOpen = false">Manage assets</button>
@@ -668,9 +713,9 @@ onUnmounted(() => {
             </button>
             <p>Bank</p>
             <button type="button" :disabled="busy" @click="addBankDialog = 'choices'; menuOpen = false">Add Bank</button>
-            <button type="button" :disabled="banks.length <= 1" @click="removeBankOpen = true; menuOpen = false">Remove current bank</button>
-            <button type="button" @click="editBank(selectedBank); menuOpen = false">Bank settings</button>
-            <button type="button" @click="gridSettingsOpen = true; menuOpen = false">Grid settings</button>
+            <button type="button" :disabled="!selectedBank" @click="openRemoveBank(selectedBankId); menuOpen = false">Remove current bank</button>
+            <button type="button" :disabled="!selectedBank" @click="editBank(selectedBank); menuOpen = false">Bank settings</button>
+            <button type="button" :disabled="!selectedBank" @click="gridSettingsOpen = true; menuOpen = false">Grid settings</button>
             <button type="button" @click="presetsOpen = true; menuOpen = false">Preset library</button>
             <p>Help</p>
             <a href="https://github.com/EJTH/GroovePad/blob/main/docs/README.md" target="_blank" rel="noopener noreferrer" @click="menuOpen = false">User Manual</a>
@@ -695,6 +740,7 @@ onUnmounted(() => {
     <ToastMessage v-if="recordingError" :message="recordingError" kind="error" dismissible @dismiss="recordingError = ''" />
     <ToastMessage v-if="projectError" :message="projectError" kind="error" dismissible @dismiss="projectError = ''" />
     <ToastMessage v-if="presetNotice" :message="presetNotice" dismissible @dismiss="presetNotice = ''" />
+    <ToastMessage v-if="!selectedBank" message="No banks yet. Select + above to add one." kind="hint" dismissible />
 
     <section class="banks" aria-label="Banks" :style="{ '--bank-columns': Math.min(8, banks.length + (editing ? 1 : 0)) }">
       <button
@@ -721,7 +767,7 @@ onUnmounted(() => {
         aria-label="Add bank" title="Add bank" @click="addBankDialog = 'choices'">+</button>
     </section>
 
-    <section class="workspace" :aria-label="`${selectedBank.title} workspace`">
+    <section class="workspace" :aria-label="`${selectedBank?.title ?? 'No bank'} workspace`">
       <GrooveGrid
         v-for="bank in banks"
         v-show="bank.id === selectedBankId"
@@ -748,7 +794,7 @@ onUnmounted(() => {
       />
     </section>
     <SampleAssetsDialog v-if="assetsOpen" @close="assetsOpen = false" />
-    <AboutDialog v-if="aboutOpen" :version="version" @close="aboutOpen = false" />
+    <AboutDialog v-if="aboutOpen" :version="version" :busy="busy" @close="aboutOpen = false" @load-demo="loadDemoProject" />
     <SettingsDialog v-if="addBankDialog" :title="addBankDialog === 'choices' ? 'Add Bank' : 'Add bank from preset'" @close="addBankDialog = null">
       <template v-if="addBankDialog === 'choices'">
         <p class="control-picker-hint">Choose how to add a bank.</p>
@@ -797,7 +843,8 @@ onUnmounted(() => {
         <NumericSetting v-model="bankSettings.layout.columns" label="Columns" :min="Math.max(1, ...bankSettings.layout.items.map((item) => item.x + item.width))" :max="MAX_GRID_COLUMNS" integer />
         <NumericSetting v-model="bankSettings.layout.rows" label="Rows" :min="Math.max(1, ...bankSettings.layout.items.map((item) => item.y + item.height))" :max="MAX_GRID_ROWS" integer />
         <div class="settings-actions"><button type="button" @click="copyBank">Copy as SubGrid</button>
-          <button type="button" :disabled="!presetsReady" @click="saveBankPreset">Save bank preset</button></div>
+          <button type="button" :disabled="!presetsReady" @click="saveBankPreset">Save bank preset</button>
+          <button type="button" class="remove-button" @click="openRemoveBank(bankSettings.id)">Remove bank</button></div>
         <p v-if="bankCopyMessage" role="status">{{ bankCopyMessage }}</p>
       </form>
     </SettingsDialog>
@@ -860,11 +907,11 @@ onUnmounted(() => {
         </div>
       </form>
     </SettingsDialog>
-    <SettingsDialog v-if="removeBankOpen" title="Remove bank" @close="removeBankOpen = false">
-      <p>Remove {{ selectedBank.title }} and its controls?</p>
+    <SettingsDialog v-if="removeBankOpen && removeBankTarget" title="Remove bank" @close="closeRemoveBank">
+      <p>Remove {{ removeBankTarget.title }} and its controls?</p>
       <div class="settings-actions">
-        <button type="button" @click="removeCurrentBank">Remove bank</button>
-        <button type="button" @click="removeBankOpen = false">Cancel</button>
+        <button type="button" @click="removeTargetBank">Remove bank</button>
+        <button type="button" @click="closeRemoveBank">Cancel</button>
       </div>
     </SettingsDialog>
     <SettingsDialog v-if="importedBanks" title="Choose a bank to import" @close="importedBanks = null">

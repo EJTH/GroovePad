@@ -345,6 +345,12 @@ function openSubGrid() {
   if (saveItem()) emit('openSubGrid', id)
 }
 
+function removeItem() {
+  if (window.confirm(`Remove "${props.draft.label}"? Its contents and connections will also be removed.`)) {
+    emit('remove')
+  }
+}
+
 function connectionLabel(connection: Connection) {
   const source = props.layout.items.find((item) => item.id === connection.sourceId)
   const target = props.layout.items.find((item) => item.id === connection.targetId)
@@ -408,7 +414,7 @@ function canSetModulationAmount(connection: Connection) {
 
       <p v-if="message" class="grid-message" role="alert">{{ message }}</p>
       <div class="settings-actions">
-        <button v-if="selectedId" type="button" class="remove-button" @click="emit('remove')">Remove</button>
+        <button v-if="selectedId" type="button" class="remove-button" @click="removeItem">Remove</button>
       </div>
     </form>
   </SettingsDialog>

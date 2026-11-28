@@ -2,8 +2,8 @@
 import SettingsDialog from './UI/SettingsDialog.vue'
 import { isBeta } from '../appChannel'
 
-defineProps<{ version: string }>()
-defineEmits<{ close: [] }>()
+defineProps<{ version: string; busy: boolean }>()
+defineEmits<{ close: []; loadDemo: [] }>()
 
 const logo = `${import.meta.env.BASE_URL}${isBeta ? 'beta-' : ''}favicon.svg`
 </script>
@@ -21,6 +21,7 @@ const logo = `${import.meta.env.BASE_URL}${isBeta ? 'beta-' : ''}favicon.svg`
         You are free to redistribute and modify this software under the terms of the AGPLv3.</p>
       <p>This software is provided WITHOUT ANY WARRANTY.</p>
       <nav class="about-links" aria-label="About links">
+        <button type="button" :disabled="busy" @click="$emit('loadDemo')">Load demo project</button>
         <a href="https://github.com/EJTH/GroovePad/blob/main/docs/getting-started.md" target="_blank" rel="noopener noreferrer">User Manual</a>
         <a href="https://github.com/EJTH/GroovePad" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
         <a href="https://ko-fi.com/donelias" target="_blank" rel="noopener noreferrer">Support development on Ko-Fi</a>
@@ -85,6 +86,21 @@ const logo = `${import.meta.env.BASE_URL}${isBeta ? 'beta-' : ''}favicon.svg`
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
+}
+
+.about-links button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.about-links button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .social-links {

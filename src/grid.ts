@@ -187,6 +187,8 @@ export interface ToneElementSettings {
   cutoff: number
   gain: number
   delayTime: number
+  delaySync?: boolean
+  delayDivision?: TempoDivision
   feedback: number
   decay: number
   attack: number
@@ -275,6 +277,8 @@ export function createControl(id: string, x: number, y: number, type: GridItemTy
         cutoff: 1000,
         gain: 0.8,
         delayTime: 0.25,
+        delaySync: false,
+        delayDivision: '1/8',
         feedback: 0.25,
         decay: 0.5,
         attack: 0.01,

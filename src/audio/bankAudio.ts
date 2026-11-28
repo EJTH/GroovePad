@@ -2,13 +2,58 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import * as Tone from 'tone'
-import type { ExposedPort, GridItem, GridLayout, HeldNote, LfoSettings, ToneElementSettings } from '../grid'
+import type { ExposedPort, GridItem, GridLayout, HeldNote, LfoSettings, TempoDivision, ToneElementSettings } from '../grid'
 import { audioBoundaryKey, audioInput, audioOutput, isAudioSource, mixerAudioInputs, planAudioRoutes } from './audioRoutes'
 import { numericContribution, type NumericSignal } from '../modulation'
 import { inputs, outputs } from '../parameters'
 
+function syncedDelaySeconds(division: TempoDivision, bpm: number): number {
+  const [numerator, denominator] = division.split('/').map(Number)
+  return 240 * numerator! / denominator! / bpm
+}
+
+class SyncedDelay extends Tone.ToneAudioNode {
+  readonly name = 'SyncedDelay'
+  readonly input = new Tone.Gain(1)
+  readonly output = new Tone.CrossFade()
+  readonly wet = this.output.fade
+  readonly delayTime = new Tone.Signal(0)
+  readonly feedbackNode = new Tone.Gain(0)
+  readonly feedback = this.feedbackNode.gain
+  readonly maxDelay: number
+  private readonly first: Tone.Delay
+  private readonly second: Tone.Delay
+  private readonly halfTime = new Tone.Multiply(0.5)
+
+  constructor(maxDelay: number, time: number, feedback: number, wet: number) {
+    super()
+    this.maxDelay = maxDelay
+    // Two nodes keep each maximum below Web Audio's per-node limit.
+    this.first = new Tone.Delay({ delayTime: 0, maxDelay: maxDelay / 2 })
+    this.second = new Tone.Delay({ delayTime: 0, maxDelay: maxDelay / 2 })
+    this.delayTime.value = time
+    this.feedback.value = feedback
+    this.wet.value = wet
+    this.delayTime.connect(this.halfTime)
+    this.halfTime.fan(this.first.delayTime, this.second.delayTime)
+    this.input.fan(this.output.a, this.first)
+    this.first.chain(this.second, this.output.b)
+    this.second.chain(this.feedbackNode, this.first)
+  }
+
+  dispose(): this {
+    super.dispose()
+    this.delayTime.dispose()
+    this.feedbackNode.dispose()
+    this.first.dispose()
+    this.second.dispose()
+    this.halfTime.dispose()
+    return this
+  }
+}
+
 type AudioItem = Extract<GridItem, { type: 'tone-element' | 'sub-grid' | 'instrument-pad' }>
-type Processor = Tone.Gain | Tone.Filter | Tone.FeedbackDelay | Tone.Reverb | Tone.Envelope
+type Processor = Tone.Gain | Tone.Filter | Tone.FeedbackDelay | SyncedDelay | Tone.Reverb | Tone.Envelope
 interface Entry {
   type: string
   input: Tone.ToneAudioNode
@@ -139,7 +184,7 @@ export class BankAudio {
     return { type, input, output, processor, muted, bypassed, dry, wet }
   }
 
-  private makeEntry(item: AudioItem): Entry {
+  private makeEntry(item: AudioItem, bpm: number): Entry {
     if (item.type === 'sub-grid') {
       return { type: 'sub-grid', input: new Tone.Gain(1), output: new Tone.Gain(1) }
     }
@@ -155,7 +200,13 @@ export class BankAudio {
       case 'filter': node = new Tone.Filter({ frequency: cutoff, Q: gain, type: 'lowpass' }); break
       case 'gain':
       case 'mixer': node = new Tone.Gain(gain); break
-      case 'delay': node = new Tone.FeedbackDelay({ delayTime, feedback: Math.min(feedback, 0.99), maxDelay: 5, wet: Math.min(gain, 1) }); break
+      case 'delay': {
+        if (item.settings.delaySync) {
+          const time = syncedDelaySeconds(item.settings.delayDivision ?? '1/8', bpm)
+          node = new SyncedDelay(Math.min(245, Math.max(10, (time + 5) * 2)), time, Math.min(feedback, 0.99), Math.min(gain, 1))
+        } else node = new Tone.FeedbackDelay({ delayTime, feedback: Math.min(feedback, 0.99), maxDelay: 5, wet: Math.min(gain, 1) })
+        break
+      }
       case 'reverb': {
         const reverb = new Tone.Reverb({ decay, wet: Math.min(gain, 1) })
         void reverb.ready.catch((error: unknown) => this.reportError(`Reverb could not be generated: ${error instanceof Error ? error.message : String(error)}`))
@@ -186,11 +237,18 @@ export class BankAudio {
     }
     const planned = planAudioRoutes(layout, boundary.map((entry) => entry.port))
     const items = layout.items.filter((item): item is AudioItem => item.type === 'tone-element' || item.type === 'sub-grid' || item.type === 'instrument-pad')
+    const bpm = modulationOptions.bpm ?? 120
+    const entryMatches = (item: AudioItem, entry: Entry | undefined) => {
+      if (entry?.type !== (item.type === 'tone-element' ? item.settings.elementType : item.type)) return false
+      if (item.type !== 'tone-element' || item.settings.elementType !== 'delay') return true
+      if (!item.settings.delaySync) return entry.processor instanceof Tone.FeedbackDelay
+      return entry.processor instanceof SyncedDelay &&
+        entry.processor.maxDelay >= syncedDelaySeconds(item.settings.delayDivision ?? '1/8', bpm) + 5
+    }
     const portKeys = items.flatMap((item) => item.type === 'sub-grid'
       ? item.settings.exposedPorts.filter((port) => port.kind === 'audio' && port.itemId && port.parameterId)
         .map((port) => port.direction === 'input' ? audioInput(item.id, port.id) : audioOutput(item.id, port.id)) : [])
-    const changed = items.some((item) => this.entries.get(item.id)?.type !==
-      (item.type === 'tone-element' ? item.settings.elementType : item.type)) ||
+    const changed = items.some((item) => !entryMatches(item, this.entries.get(item.id))) ||
       [...this.entries.keys()].some((id) => !items.some((item) => item.id === id)) ||
       portKeys.some((key) => !this.ports.has(key)) || [...this.ports.keys()].some((key) => !portKeys.includes(key)) ||
       boundary.length !== this.boundary.length || boundary.some((entry, index) => entry.node !== this.boundary[index]?.node)
@@ -208,13 +266,12 @@ export class BankAudio {
       for (const key of portKeys) if (!this.ports.has(key)) this.ports.set(key, new Tone.Gain(1))
       for (const [id, entry] of this.entries) {
         const item = items.find((candidate) => candidate.id === id)
-        const type = item?.type === 'tone-element' ? item.settings.elementType : item?.type
-        if (entry.type !== type) {
+        if (!item || !entryMatches(item, entry)) {
           this.disposeEntry(entry)
           this.entries.delete(id)
         }
       }
-      for (const item of items) if (!this.entries.has(item.id)) this.entries.set(item.id, this.makeEntry(item))
+      for (const item of items) if (!this.entries.has(item.id)) this.entries.set(item.id, this.makeEntry(item, bpm))
       for (const item of items) {
         if (item.type !== 'tone-element' || item.settings.elementType !== 'mixer') continue
         const entry = this.entries.get(item.id)
@@ -329,8 +386,11 @@ export class BankAudio {
       if (node instanceof Tone.Filter) {
         ramp('cutoff', node.frequency, effective.cutoff, audioDriven('cutoff'))
         ramp('gain', node.Q, effective.gain, audioDriven('gain'))
-      } else if (node instanceof Tone.FeedbackDelay) {
-        ramp('delayTime', node.delayTime, effective.delayTime, audioDriven('delayTime'))
+      } else if (node instanceof Tone.FeedbackDelay || node instanceof SyncedDelay) {
+        const time = node instanceof SyncedDelay
+          ? Math.max(0, syncedDelaySeconds(s.delayDivision ?? '1/8', bpm) + effective.delayTime - s.delayTime)
+          : effective.delayTime
+        ramp('delayTime', node.delayTime, time, audioDriven('delayTime'))
         ramp('feedback', node.feedback, Math.min(effective.feedback, 0.99), audioDriven('feedback'))
         ramp('gain', node.wet, Math.min(effective.gain, 1), audioDriven('gain'))
       } else if (node instanceof Tone.Reverb) {
@@ -387,7 +447,7 @@ export class BankAudio {
     if (node instanceof Tone.Filter) {
       if (parameter === 'cutoff') return node.frequency
       if (parameter === 'gain') return node.Q
-    } else if (node instanceof Tone.FeedbackDelay) {
+    } else if (node instanceof Tone.FeedbackDelay || node instanceof SyncedDelay) {
       if (parameter === 'delayTime') return node.delayTime
       if (parameter === 'feedback') return node.feedback
       if (parameter === 'gain') return node.wet
@@ -411,7 +471,7 @@ export class BankAudio {
             item.type === 'mod-wheel' ? [item.settings.autoCenter, options.wheelPositions?.has(item.id),
               options.automatedWheels?.has(item.id)] :
                 item.type === 'instrument-pad' ? item.settings.instrumentType :
-              item.type === 'tone-element' ? item.settings.elementType :
+              item.type === 'tone-element' ? [item.settings.elementType, item.settings.delaySync, item.settings.delayDivision] :
                 item.type === 'output-selector' ? item.settings : undefined,
         outputs(item)]),
       [...(options.boundaryInputs ?? [])].sort(),
@@ -476,6 +536,8 @@ export class BankAudio {
           return typeof nextValue === 'number' ? nextValue : undefined
         }
         if ((item.type === 'lfo' || item.type === 'mod-wheel' || item.type === 'tone-element') && parameter in item.settings) {
+          if (item.type === 'tone-element' && item.settings.elementType === 'delay' &&
+            item.settings.delaySync && parameter === 'delayTime') return 0
           const nextValue: unknown = Reflect.get(item.settings, parameter)
           return typeof nextValue === 'number' ? nextValue : undefined
         }
@@ -512,6 +574,8 @@ export class BankAudio {
           options.boundaryInputs?.has(`${target.id}:${parameter}`)) return null
         const min = input.min
         const max = input.max
+        const syncedDelay = target.type === 'tone-element' && target.settings.elementType === 'delay' &&
+          target.settings.delaySync && parameter === 'delayTime'
         let absolute: Tone.ToneAudioNode | undefined
         let absoluteWires = new Set<string>()
         const adjustmentWires = new Set<string>()
@@ -559,14 +623,17 @@ export class BankAudio {
         }
         if (!absolute && !adjustments.length) return undefined
         const sum = create(new Tone.Gain(1))
-        connect(absolute ?? inputBase(target, parameter, base), sum)
+        connect(absolute ?? inputBase(target, parameter, syncedDelay ? 0 : base), sum)
         for (const adjustment of adjustments) connect(adjustment, sum)
-        const center = (max + min) / 2
-        const half = (max - min) / 2
+        const center = syncedDelay ? 0 : (max + min) / 2
+        const half = syncedDelay ? 5 : (max - min) / 2
         const translate = create(new Tone.Add(-center))
         const normalize = create(new Tone.Multiply(1 / half))
         const clamp = create(new Tone.WaveShaper((value) => {
           const mapped = center + value * half
+          if (syncedDelay && target.type === 'tone-element') {
+            return Math.max(0, syncedDelaySeconds(target.settings.delayDivision ?? '1/8', options.bpm ?? 120) + mapped)
+          }
           return target.type === 'tone-element' && target.settings.elementType === 'delay' && parameter === 'feedback'
             ? Math.min(0.99, mapped) : mapped
         }, 2049))

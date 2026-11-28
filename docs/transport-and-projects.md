@@ -31,6 +31,7 @@ Use the menu to:
 - **Save project**: download the current project as `groovepad-project.zip`.
 
 Loading and saving errors are shown in the workspace so a failed operation does not silently replace data.
+If the default template cannot be fetched, **New project** starts an empty project in edit mode instead. **Menu → About → Load demo project** replaces the current project with the welcome demo after confirmation.
 
 ## Persistence
 
