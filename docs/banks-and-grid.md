@@ -48,6 +48,8 @@ Tap a Tone.js widget with no visible controls in play mode to mute or unmute its
 
 For filter, gain, delay and reverb, choose **Bypass effect** under **Tap action** to switch between the processed and unprocessed input instead of muting. Envelope and mixer settings can optionally show a bypass button; mixer bypass passes inputs through without channel or master processing.
 
+In Volume mode, delay and reverb sliders adjust the wet level from fully dry (0%) to fully wet (100%). Their buttons bypass or enable the effect without changing the wet level.
+
 ## Importing banks
 
 Banks can be imported from JSON, ZIP, or GPZ files. A project archive may contain multiple banks, in which case GroovePad asks which bank to import. A bank with loop or automation references to other banks must be imported as part of the complete project so those references are preserved.

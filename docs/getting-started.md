@@ -40,7 +40,7 @@ The toolbar changes how grid gestures are interpreted:
 
 - **Edit** adds and rearranges controls.
 - **Wire** creates connections between controls.
-- **Volume** exposes volume interaction for instruments and loop sequencers.
+- **Volume** exposes volume interaction for instruments and loop sequencers, and dry/wet mix controls for delay and reverb effects.
 - **Note repeat** repeats pad or note input at a selected division.
 
 Click an active tool again to leave that mode.

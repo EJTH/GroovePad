@@ -32,6 +32,8 @@ Choose **Wire**, then drag from a source to a destination control, or select eac
 - **Absolute mapping**: map the source range into a target range.
 - **Modulation**: apply a relative offset, with a configurable amount or range.
 
+Audio wires are solid green, Tone.js modulation paths are light green, note wires alternate green and white dashes, and other numeric wires are white. Note input plugs are dashed as well. A new wire stays white until its connection type is selected.
+
 ![Wiring controls](./images/wire-mode.png)
 
 Connections are validated before they are saved. Existing wires can be edited or removed from control settings. Cycles and duplicate source/target mappings are rejected.

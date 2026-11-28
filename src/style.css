@@ -750,9 +750,23 @@ button:focus-visible {
 
 .wires path {
   fill: none;
-  stroke: #b8d986;
+  stroke: #fff;
   stroke-width: 3;
   stroke-linecap: round;
+}
+
+.wires path.audio {
+  stroke: #54d879;
+}
+
+.wires path.modulation {
+  stroke: #a4eeb6;
+}
+
+.wires path.note {
+  stroke: #54d879;
+  stroke-dasharray: 6 6;
+  stroke-linecap: butt;
 }
 
 .wire-socket {
@@ -769,10 +783,51 @@ button:focus-visible {
   cursor: grab;
 }
 
+.wire-socket.note {
+  border-color: #54d879;
+  border-style: dashed;
+  background: linear-gradient(#222c25, #222c25) padding-box, linear-gradient(#fff, #fff) border-box;
+}
+
 .wire-socket.selected,
 .wire-socket:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 2px;
+}
+
+.wire-socket-label-layer {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.wire-socket-label {
+  position: absolute;
+  max-width: min(120px, calc(100% - 38px));
+  overflow: hidden;
+  transform: translateY(-50%);
+  border-radius: 3px;
+  background: #222c25;
+  color: #e2edd9;
+  font-size: 10px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wire-socket-label-source {
+  right: 30px;
+  transform: translateY(50%);
+  padding: 0 5px 0 3px;
+  text-align: right;
+}
+
+.wire-socket-label-target {
+  left: 30px;
+  padding: 0 3px 0 5px;
+  text-align: left;
 }
 
 .wire-selection {

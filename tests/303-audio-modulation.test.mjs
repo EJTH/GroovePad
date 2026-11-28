@@ -206,6 +206,7 @@ test('mixed LFO routes retain reactive output instead of bypassing unsupported t
     modules.tone = { immediate: () => 0 }
     modules['../audio/bankAudio'] = { BankAudio: class {
       update() { return false }
+      getModulationWires() { return new Set() }
       hasModulationMonitor(id) { return id === 'knob' }
       isModulationDriven(id, parameter) { return id === 'pad' && parameter === 'filterFrequency' }
       getModulationSample() { return 64 }

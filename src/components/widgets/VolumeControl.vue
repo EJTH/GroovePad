@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 
-const props = defineProps<{ label: string; color: string; value: number; muted: boolean }>()
-const emit = defineEmits<{ change: [value: number]; mute: [] }>()
+const props = defineProps<{ label: string; color: string; value: number; active: boolean; action: 'mute' | 'bypass'; levelLabel?: string }>()
+const emit = defineEmits<{ change: [value: number]; toggle: [] }>()
 const pointer = ref<number | null>(null)
 let x = 0
 let y = 0
@@ -35,18 +35,26 @@ function key(event: KeyboardEvent) {
 
 <template>
   <div class="volume-tile" :style="{ '--volume-color': color, '--volume-level': `${value * 100}%` }">
-    <div class="volume-slider" role="slider" tabindex="0" :aria-label="`${label} volume`"
+    <div class="volume-slider" role="slider" tabindex="0" :aria-label="`${label} ${levelLabel ?? 'volume'}`"
       aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(value * 100)"
       @pointerdown="down" @pointermove="move" @pointerup="end" @pointercancel="end" @lostpointercapture="end"
       @keydown="key" @wheel.prevent="set(value + ($event.deltaY < 0 ? 0.01 : -0.01))">
       <span>{{ label }}</span><small>{{ Math.round(value * 100) }}%</small>
     </div>
-    <button class="volume-mute" type="button" :aria-label="`${muted ? 'Unmute' : 'Mute'} ${label}`"
-      :aria-pressed="muted" @click="emit('mute')">
+    <button class="volume-mute" type="button"
+      :aria-label="action === 'bypass' ? `${active ? 'Enable' : 'Bypass'} ${label}` : `${active ? 'Unmute' : 'Mute'} ${label}`"
+      :title="action === 'bypass' ? (active ? 'Enable effect' : 'Bypass effect') : (active ? 'Unmute' : 'Mute')"
+      :aria-pressed="active" @click="emit('toggle')">
       <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M3 9h4l5-4v14l-5-4H3z" />
-        <path v-if="muted" d="m16 9 5 6m0-6-5 6" />
-        <path v-else d="M15 9c2 2 2 4 0 6M18 6c4 4 4 8 0 12" />
+        <template v-if="action === 'bypass'">
+          <path d="M12 2v10M7 5.5a8 8 0 1 0 10 0" />
+          <path v-if="active" d="M4 20 20 4" />
+        </template>
+        <template v-else>
+          <path d="M3 9h4l5-4v14l-5-4H3z" />
+          <path v-if="active" d="m16 9 5 6m0-6-5 6" />
+          <path v-else d="M15 9c2 2 2 4 0 6M18 6c4 4 4 8 0 12" />
+        </template>
       </svg>
     </button>
   </div>

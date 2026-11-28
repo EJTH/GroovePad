@@ -71,6 +71,7 @@ export class BankAudio {
   private modulationValues: { node: Tone.Signal; read: (items: readonly GridItem[], options: ModulationOptions) => number | undefined }[] = []
   private modulationMonitors = new Map<string, { waveform: Tone.Waveform; center: number; half: number }>()
   private drivenParams = new Set<string>()
+  private modulationWires = new Set<string>()
   private rateDrivenLfos = new Set<string>()
 
   constructor(
@@ -94,6 +95,7 @@ export class BankAudio {
     if (!this.isModulationDriven(id, 'filterFrequency')) frequency.signal.value = value
   }
   isModulationDriven(id: string, parameter: string) { return this.drivenParams.has(`${id}:${parameter}`) }
+  getModulationWires(): ReadonlySet<string> { return this.modulationWires }
   hasModulationMonitor(id: string) { return this.modulationMonitors.has(id) }
   getModulationSample(id: string) {
     const monitor = this.modulationMonitors.get(id)
@@ -447,6 +449,7 @@ export class BankAudio {
 
       type Source = { node: Tone.ToneAudioNode; signal: NumericSignal }
       const sources = new Map<string, Source | null | undefined>()
+      const nodeWires = new Map<Tone.ToneAudioNode, Set<string>>()
       const resolving = new Set<string>()
       const create = <T extends Tone.ToneAudioNode>(node: T): T => {
         this.modulationNodes.push(node)
@@ -510,6 +513,8 @@ export class BankAudio {
         const min = input.min
         const max = input.max
         let absolute: Tone.ToneAudioNode | undefined
+        let absoluteWires = new Set<string>()
+        const adjustmentWires = new Set<string>()
         const adjustments: Tone.ToneAudioNode[] = []
         for (const wire of layout.connections.filter((entry) => entry.targetId === target.id && entry.targetParameter === parameter)) {
           const source = sourceGraph(wire.sourceId, wire.sourceParameter)
@@ -543,8 +548,14 @@ export class BankAudio {
           connect(sourceNode, translate)
           connect(translate, normalize)
           connect(normalize, shape)
-          if (result.absolute !== undefined) absolute = shape
-          else adjustments.push(shape)
+          const wires = new Set([...(nodeWires.get(source.node) ?? []), wire.id])
+          if (result.absolute !== undefined) {
+            absolute = shape
+            absoluteWires = wires
+          } else {
+            adjustments.push(shape)
+            for (const id of wires) adjustmentWires.add(id)
+          }
         }
         if (!absolute && !adjustments.length) return undefined
         const sum = create(new Tone.Gain(1))
@@ -562,6 +573,7 @@ export class BankAudio {
         connect(sum, translate)
         connect(translate, normalize)
         connect(normalize, clamp)
+        nodeWires.set(clamp, new Set([...absoluteWires, ...adjustmentWires]))
         return clamp
       }
       const sourceGraph = (id: string, parameter: string): Source | null | undefined => {
@@ -602,6 +614,8 @@ export class BankAudio {
                 connect(oscillator, depth)
                 connect(depth, offset)
                 connect(offset, clamp)
+                nodeWires.set(clamp, new Set([depthInput, offsetInput, rateInput].flatMap((input) =>
+                  input ? [...(nodeWires.get(input) ?? [])] : [])))
                 node = clamp
               }
             }
@@ -624,6 +638,7 @@ export class BankAudio {
             const wheel = constant(position, (_items, next) => next.wheelPositions?.get(id))
             connect(depth ?? inputBase(item, 'depth', item.settings.depth), multiply.factor)
             connect(wheel, multiply)
+            if (depth) nodeWires.set(multiply, new Set(nodeWires.get(depth)))
             node = multiply
           }
           value = 0
@@ -647,6 +662,7 @@ export class BankAudio {
             if (node) {
               connect(node, param)
               this.drivenParams.add(`${item.id}:filterFrequency`)
+              for (const id of nodeWires.get(node) ?? []) this.modulationWires.add(id)
             }
           }
           continue
@@ -661,6 +677,7 @@ export class BankAudio {
           if (node) {
             connect(node, param)
             this.drivenParams.add(`${item.id}:${input.id}`)
+            for (const id of nodeWires.get(node) ?? []) this.modulationWires.add(id)
           }
         }
       }
@@ -700,6 +717,7 @@ export class BankAudio {
     this.modulationValues = []
     this.modulationMonitors.clear()
     this.drivenParams.clear()
+    this.modulationWires.clear()
     for (const entry of this.entries.values()) if (entry.filterFrequency && !entry.filterFrequency.signal.disposed) {
       entry.filterFrequency.signal.value = entry.filterFrequency.value
     }

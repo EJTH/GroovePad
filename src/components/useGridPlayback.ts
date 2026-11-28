@@ -84,7 +84,14 @@ export function useGridPlayback(options: {
     for (const [id, muted] of loops) if (muted) loopEngine.silence(id)
   }, { flush: 'sync' })
   watch(() => options.layout().items.filter((item): item is SequencedLoop => item.type === 'sequenced-loop')
-    .map((item) => [item.id, item.settings]), () => loopEngine.refresh(), { deep: true, flush: 'sync' })
+    .map((item) => ({
+      id: item.id,
+      clips: item.settings.clips,
+      automation: item.settings.automation,
+      mutedRows: item.settings.mutedRows,
+      barLength: item.settings.barLength,
+      syncMode: item.settings.syncMode,
+    })), () => loopEngine.refresh(), { deep: true, flush: 'sync' })
 
   function updateLoopStatus() {
     const next = new Map<string, { enabled: boolean; pending: boolean }>()

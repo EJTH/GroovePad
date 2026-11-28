@@ -38,7 +38,6 @@ const menuRow = ref<Row | null>(null)
 const menuOpen = ref(false)
 const addingRow = ref(false)
 const fullscreen = ref(false)
-const fullscreenDialog = ref<HTMLDialogElement | null>(null)
 const fullscreenButton = ref<HTMLButtonElement | null>(null)
 function showMenu(row: Row | null = null) {
   menuRow.value = row
@@ -51,17 +50,13 @@ function closeMenu() {
   addingRow.value = false
 }
 async function toggleFullscreen() {
-  const dialog = fullscreenDialog.value
-  if (!dialog) return
   if (!fullscreen.value) {
-    dialog.showModal()
     fullscreen.value = true
     await nextTick()
     fullscreenButton.value?.focus()
   } else {
     fullscreen.value = false
     await nextTick()
-    dialog.close()
     if (props.startFullscreen) emit('exit-fullscreen')
     else fullscreenButton.value?.focus()
   }
@@ -248,10 +243,10 @@ function chooseCell(row: Row, step: number) {
 </script>
 
 <template>
-  <dialog ref="fullscreenDialog" class="sequence-fullscreen" aria-label="Full screen sequence editor"
-    @cancel.prevent.stop="toggleFullscreen" />
-  <Teleport :to="fullscreenDialog ?? 'body'" :disabled="!fullscreen">
-  <div class="sequence-editor" :class="{ 'is-fullscreen': fullscreen }">
+  <Teleport to="body" :disabled="!fullscreen">
+  <div class="sequence-editor" :class="{ 'is-fullscreen': fullscreen }" :role="fullscreen ? 'dialog' : undefined"
+    :aria-label="fullscreen ? 'Full screen sequence editor' : undefined" :aria-modal="fullscreen ? 'true' : undefined"
+    @keydown.esc.prevent.stop="fullscreen && toggleFullscreen()">
     <div class="sequence-zoom">
       <span>Clip {{ clipIndex }} · 1/16 steps · scroll horizontally to pan</span>
       <button class="icon-button" type="button" aria-label="Sequence actions" title="Sequence actions" @click="showMenu()">
@@ -354,10 +349,7 @@ function chooseCell(row: Row, step: number) {
 .sequence-zoom .icon-button { width: 38px; height: 38px; padding: 8px; }
 .sequence-zoom .icon-button:disabled { opacity: 0.45; cursor: not-allowed; }
 .sequence-zoom span { flex: 1; color: #b7bab1; font-size: 11px; }
-.sequence-fullscreen { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; background: #32342f; color: #ecece8; }
-.sequence-fullscreen[open] { display: flex; }
-.sequence-fullscreen::backdrop { background: #171816; }
-.sequence-editor.is-fullscreen { display: flex; flex: 1; flex-direction: column; min-width: 0; padding: 16px; overflow-y: auto; }
+.sequence-editor.is-fullscreen { position: fixed; inset: 0; z-index: 1000; display: flex; width: 100vw; height: 100vh; flex: 1; flex-direction: column; min-width: 0; padding: 16px; overflow-y: auto; background: #32342f; color: #ecece8; }
 .is-fullscreen .sequence-scroll { flex: 1 1 auto; min-height: 120px; max-height: none; }
 .sequence-scroll { max-width: 100%; max-height: 280px; overflow: auto; border: 1px solid #565850; background: #171816; }
 .sequence-track { position: relative; display: grid; grid-template-columns: 130px max-content; width: max-content; }

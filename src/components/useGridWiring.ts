@@ -5,6 +5,8 @@ import { setConnectionMappingMode } from '../modulation'
 import { AudioRouteError, validateAudioRoutes } from '../audio/audioRoutes'
 
 type WireEnd = 'source' | 'target'
+const socketInset = 8 + 9
+const socketSpacing = 22
 interface WireDrag {
   pointerId: number
   sourceId: string
@@ -241,8 +243,23 @@ export function useGridWiring(options: {
     const item = layout.items.find((entry) => entry.id === itemId)!
     const siblings = layout.connections.filter((wire) => (end === 'source' ? wire.sourceId : wire.targetId) === itemId)
     const index = siblings.findIndex((wire) => wire.id === connection.id)
-    return { x: (item.x + item.width * (index + 1) / (siblings.length + 1)) / layout.columns * 100,
-      y: (item.y + item.height * (end === 'source' ? 0.88 : 0.12)) / layout.rows * 100 }
+    const rect = options.grid.value?.getBoundingClientRect()
+    if (rect) {
+      const itemLeft = item.x / layout.columns * rect.width
+      const itemTop = item.y / layout.rows * rect.height
+      const itemWidth = item.width / layout.columns * rect.width
+      const itemHeight = item.height / layout.rows * rect.height
+      const x = end === 'source' ? itemLeft + itemWidth - socketInset : itemLeft + socketInset
+      const y = end === 'source'
+        ? itemTop + itemHeight - socketInset - Math.max(0, index) * socketSpacing
+        : itemTop + socketInset + Math.max(0, index) * socketSpacing
+      return { x: x / rect.width * 100, y: y / rect.height * 100 }
+    }
+    const corner = end === 'source'
+      ? { x: 0.88, y: 0.88 }
+      : { x: 0.12, y: 0.12 }
+    return { x: (item.x + item.width * corner.x) / layout.columns * 100,
+      y: (item.y + item.height * corner.y) / layout.rows * 100 }
   }
 
   function wireStartPosition(drag: WireDrag) {
@@ -250,8 +267,18 @@ export function useGridWiring(options: {
     const connection = drag.replug && layout.connections.find((entry) => entry.id === drag.replug?.id)
     if (connection && drag.replug) return socketPosition(connection, drag.replug.end === 'source' ? 'target' : 'source')
     const item = layout.items.find((entry) => entry.id === drag.sourceId)!
-    return { x: (item.x + item.width / 2) / layout.columns * 100,
-      y: (item.y + item.height / 2) / layout.rows * 100 }
+    const rect = options.grid.value?.getBoundingClientRect()
+    if (rect) {
+      const itemLeft = item.x / layout.columns * rect.width
+      const itemTop = item.y / layout.rows * rect.height
+      const itemWidth = item.width / layout.columns * rect.width
+      const itemHeight = item.height / layout.rows * rect.height
+      const x = itemLeft + itemWidth - socketInset
+      const y = itemTop + itemHeight - socketInset
+      return { x: x / rect.width * 100, y: y / rect.height * 100 }
+    }
+    return { x: (item.x + item.width * 0.88) / layout.columns * 100,
+      y: (item.y + item.height * 0.88) / layout.rows * 100 }
   }
 
   function wirePath(start: { x: number; y: number }, end: { x: number; y: number }) {
@@ -265,6 +292,35 @@ export function useGridWiring(options: {
     const source = items.find((item) => item.id === connection.sourceId)
     const target = items.find((item) => item.id === connection.targetId)
     return `${source?.label} / ${source && outputs(source).find((parameter) => parameter.id === connection.sourceParameter)?.label} → ${target?.label} / ${target && inputs(target).find((parameter) => parameter.id === connection.targetParameter)?.label}`
+  }
+
+  function isAudioWire(connection: Connection) {
+    const items = options.layout().items
+    const source = items.find((item) => item.id === connection.sourceId)
+    const target = items.find((item) => item.id === connection.targetId)
+    return !!source && !!target &&
+      outputs(source).some((parameter) => parameter.id === connection.sourceParameter && parameter.kind === 'audio') &&
+      inputs(target).some((parameter) => parameter.id === connection.targetParameter && parameter.kind === 'audio')
+  }
+
+  function isNoteWire(connection: Connection) {
+    const target = options.layout().items.find((item) => item.id === connection.targetId)
+    return !!target && inputs(target).some((parameter) => parameter.id === connection.targetParameter && parameter.kind === 'note')
+  }
+
+  function socketParameterLabel(connection: Connection, end: WireEnd) {
+    const items = options.layout().items
+    if (end === 'source') {
+      const source = items.find((item) => item.id === connection.sourceId)
+      return source ? outputs(source).find((parameter) => parameter.id === connection.sourceParameter)?.label ?? 'Unknown' : 'Unknown'
+    }
+    const target = items.find((item) => item.id === connection.targetId)
+    return target ? inputs(target).find((parameter) => parameter.id === connection.targetParameter)?.label ?? 'Unknown' : 'Unknown'
+  }
+
+  function socketLabelStyle(end: WireEnd, index: number) {
+    const offset = `${socketInset + index * socketSpacing}px`
+    return end === 'source' ? { bottom: offset } : { top: offset }
   }
 
   function canSetModulationAmount(connection: Connection) {
@@ -281,6 +337,6 @@ export function useGridWiring(options: {
     sourceItem, targetItem, replugConnection, otherConnections, availableOutputs, availableTargets,
     connectWire, selectWirePair, selectReplugTarget, socketPointerDown, wirePointerDown, wirePointerMove,
     wirePointerEnd, keyboardWire, selectSocket, cancelReplug, removeSelectedWire,
-    socketPosition, wireStartPosition, wirePath, connectionLabel, canSetModulationAmount,
+    socketPosition, wireStartPosition, wirePath, connectionLabel, isAudioWire, isNoteWire, socketParameterLabel, socketLabelStyle, canSetModulationAmount,
   }
 }

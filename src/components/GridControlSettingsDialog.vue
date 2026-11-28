@@ -244,8 +244,7 @@ function changeInstrumentType(type: InstrumentType) {
   }
   suppressRecording = true
   try {
-    item.settings.instrumentParams = params
-    item.settings.instrumentType = type
+    item.settings = { ...item.settings, instrumentType: type, instrumentParams: params }
   } finally {
     suppressRecording = false
   }

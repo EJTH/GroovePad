@@ -323,7 +323,7 @@ function unmanagedToneSettings() {
   return JSON.stringify([...effectiveToneSettings()].map(([id, settings]) =>
     [id, ...parameters.map((parameter) => audioGraph.value?.isModulationDriven(id, parameter) ? null : settings[parameter])]))
 }
-const { graph: audioGraph } = useGridAudioGraph({
+const { graph: audioGraph, modulationWires } = useGridAudioGraph({
   layout: () => ({ ...props.layout, items: props.layout.items }),
   parentInput: props.parentAudioInput,
   parentOutput: props.parentAudioOutput,
@@ -530,14 +530,23 @@ function cycleQuantize(item: Extract<GridItem, { type: 'sequenced-loop' }>) {
 function volumeValue(item: GridItem) {
   if (item.type === 'instrument-pad') return (item.settings.instrumentParams.volume + 48) / 48
   if (item.type === 'sequenced-loop') return item.settings.volume ?? 1
+  if (item.type === 'tone-element' && (item.settings.elementType === 'delay' || item.settings.elementType === 'reverb')) {
+    return Math.max(0, Math.min(1, item.settings.gain))
+  }
   return 0
 }
 function setVolume(item: GridItem, value: number) {
   if (item.type === 'instrument-pad') item.settings.instrumentParams.volume = Math.round((-48 + value * 48) * 100) / 100
   else if (item.type === 'sequenced-loop') item.settings.volume = value
+  else if (item.type === 'tone-element' && (item.settings.elementType === 'delay' || item.settings.elementType === 'reverb')) {
+    item.settings.gain = value
+  }
 }
-function toggleMute(item: GridItem) {
+function toggleVolumeAction(item: GridItem) {
   if (item.type === 'instrument-pad' || item.type === 'sequenced-loop') item.settings.muted = !item.settings.muted
+  else if (item.type === 'tone-element' && (item.settings.elementType === 'delay' || item.settings.elementType === 'reverb')) {
+    item.settings.bypassed = !item.settings.bypassed
+  }
 }
 const cells = computed(() => Array.from({ length: props.layout.columns * props.layout.rows }, (_, index) => ({
   x: index % props.layout.columns,
@@ -593,10 +602,10 @@ function audioItemsCompatible(items: GridItem[]) {
 
 const {
   wireFirst, wireReplug, wireDrag, wirePair, wireOutput, wireInput, wireDraft,
-  sourceItem, targetItem, availableOutputs, availableTargets,
+  sourceItem, targetItem, replugConnection, availableOutputs, availableTargets,
   connectWire, socketPointerDown, wirePointerDown, wirePointerMove,
   wirePointerEnd, keyboardWire, selectSocket, cancelReplug, removeSelectedWire,
-  socketPosition, wireStartPosition, wirePath, connectionLabel, canSetModulationAmount,
+  socketPosition, wireStartPosition, wirePath, connectionLabel, isAudioWire, isNoteWire, socketParameterLabel, socketLabelStyle, canSetModulationAmount,
 } = useGridWiring({
   layout: () => props.layout,
   rootLayout: () => props.rootLayout ?? props.layout,
@@ -1035,13 +1044,22 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
         :style="{ gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${layout.rows}, minmax(0, 1fr))` }"
       >
         <svg v-if="wiring && (layout.connections.length || wireDrag)" class="wires" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          <path v-for="connection in layout.connections.filter((wire) => wire.id !== wireDrag?.replug?.id)" :key="connection.id"
-            :d="wirePath(socketPosition(connection, 'source'), socketPosition(connection, 'target'))" vector-effect="non-scaling-stroke" />
-          <path v-if="wireDrag" :d="wirePath(wireStartPosition(wireDrag), wireDrag)" vector-effect="non-scaling-stroke" />
+          <template v-for="connection in layout.connections.filter((wire) => wire.id !== wireDrag?.replug?.id)" :key="connection.id">
+            <path v-if="isNoteWire(connection)"
+              :d="wirePath(socketPosition(connection, 'source'), socketPosition(connection, 'target'))" vector-effect="non-scaling-stroke" />
+            <path :class="{ audio: isAudioWire(connection), note: isNoteWire(connection), modulation: modulationWires.has(connection.id) }"
+              :d="wirePath(socketPosition(connection, 'source'), socketPosition(connection, 'target'))" vector-effect="non-scaling-stroke" />
+          </template>
+          <path v-if="wireDrag?.replug && replugConnection && isNoteWire(replugConnection)"
+            :d="wirePath(wireStartPosition(wireDrag), wireDrag)" vector-effect="non-scaling-stroke" />
+          <path v-if="wireDrag" :class="{ audio: wireDrag.replug && replugConnection && isAudioWire(replugConnection),
+            note: wireDrag.replug && replugConnection && isNoteWire(replugConnection),
+            modulation: wireDrag.replug && replugConnection && modulationWires.has(replugConnection.id) }"
+            :d="wirePath(wireStartPosition(wireDrag), wireDrag)" vector-effect="non-scaling-stroke" />
         </svg>
         <template v-if="wiring" v-for="connection in layout.connections" :key="connection.id">
           <button v-for="end in (['source', 'target'] as const)" :key="end" type="button" class="wire-socket"
-            :class="{ selected: wireReplug?.id === connection.id && wireReplug.end === end }"
+            :class="{ selected: wireReplug?.id === connection.id && wireReplug.end === end, note: end === 'target' && isNoteWire(connection) }"
             :style="{ left: `${socketPosition(connection, end).x}%`, top: `${socketPosition(connection, end).y}%` }"
             :data-wire-id="end === 'source' ? connection.sourceId : connection.targetId"
             :aria-label="`Reconnect ${end} end of ${connectionLabel(connection)}`"
@@ -1122,9 +1140,13 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
               @change-index="changeLoopIndex(item.id, $event)" @open-editor="widgetEditor = { id: item.id, index: item.settings.clipIndex }"
               @quantize="cycleQuantize(original)" />
           </div>
-          <VolumeControl v-if="volumeMode && (original.type === 'instrument-pad' || original.type === 'sequenced-loop')"
-            :label="original.label" :color="original.settings.color" :value="volumeValue(original)" :muted="!!original.settings.muted"
-            @change="setVolume(original, $event)" @mute="toggleMute(original)" />
+          <VolumeControl v-if="volumeMode && (original.type === 'instrument-pad' || original.type === 'sequenced-loop' ||
+            (original.type === 'tone-element' && (original.settings.elementType === 'delay' || original.settings.elementType === 'reverb')))"
+            :label="original.label" :color="original.settings.color" :value="volumeValue(original)"
+            :active="original.type === 'tone-element' ? !!original.settings.bypassed : !!original.settings.muted"
+            :action="original.type === 'tone-element' ? 'bypass' : 'mute'"
+            :level-label="original.type === 'tone-element' ? 'wet level' : 'volume'"
+            @change="setVolume(original, $event)" @toggle="toggleVolumeAction(original)" />
           <div v-else-if="volumeMode" class="grid-item-main">{{ original.label }}</div>
           <button
             v-if="editing"
@@ -1160,6 +1182,13 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
             @click="$event.detail === 0 && keyboardWire(original)">
             <span :class="{ 'vertical-edit-label': item.orientation === 'vertical' }">{{ item.label }}</span>
           </button>
+          <div v-if="wiring" class="wire-socket-label-layer" aria-hidden="true">
+            <template v-for="end in (['source', 'target'] as const)" :key="end">
+              <span v-for="(connection, index) in layout.connections.filter((wire) => (end === 'source' ? wire.sourceId : wire.targetId) === item.id)"
+                :key="connection.id" class="wire-socket-label" :class="`wire-socket-label-${end}`"
+                :style="socketLabelStyle(end, index)">{{ socketParameterLabel(connection, end) }}</span>
+            </template>
+          </div>
           <button v-if="configurationMode" type="button" class="wire-control"
             :aria-label="`Configure ${original.label}`" @click="configuringId = item.id">{{ original.label }}</button>
         </div>

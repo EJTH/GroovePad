@@ -17,6 +17,7 @@ export function useGridAudioGraph(options: {
   onProcessorError: (message: string) => void
 }) {
   const graph = shallowRef<BankAudio>()
+  const modulationWires = shallowRef<ReadonlySet<string>>(new Set())
 
   function update(layout = options.layout()) {
     if (!graph.value) return
@@ -26,9 +27,14 @@ export function useGridAudioGraph(options: {
       for (const item of layout.items) if (item.type === 'tone-element' && item.settings.elementType === 'envelope') {
         graph.value.setNotes(item.id, options.receivedNotes(item.id), options.noteTime(item.id))
       }
+      const wires = graph.value.getModulationWires()
+      if (wires.size !== modulationWires.value.size || [...wires].some((id) => !modulationWires.value.has(id))) {
+        modulationWires.value = new Set(wires)
+      }
       if (rerouted) triggerRef(graph)
       options.onAudioError('')
     } catch (error) {
+      if (modulationWires.value.size) modulationWires.value = new Set()
       const message = `Audio routing error: ${error instanceof Error ? error.message : String(error)}`
       options.onAudioError(message)
       console.error(message, error)
@@ -59,5 +65,5 @@ export function useGridAudioGraph(options: {
     update()
   }, { flush: 'post' })
 
-  return { graph }
+  return { graph, modulationWires }
 }
