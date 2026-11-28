@@ -6,6 +6,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import { createServer } from 'vite'
+import { loadGridComposables } from './grid-component-harness.mjs'
 
 function fakeTone() {
   const oscillators = []
@@ -189,7 +190,7 @@ test('mixed LFO routes retain reactive output instead of bypassing unsupported t
       ['../grid', '/src/grid.ts'], ['../parameters', '/src/parameters.ts'],
       ['../modulation', '/src/modulation.ts'], ['../sequencedLoop', '/src/sequencedLoop.ts'],
       ['../audio/audioRoutes', '/src/audio/audioRoutes.ts'], ['../audio/toneOscillator', '/src/audio/toneOscillator.ts'],
-      ['../music', '/src/music.ts'],
+      ['../music', '/src/music.ts'], ['../gridPresets', '/src/gridPresets.ts'], ['../sampleAssets', '/src/sampleAssets.ts'],
     ]) modules[key] = await server.ssrLoadModule(path)
     const { createControl } = modules['../grid']
     const lfo = createControl('lfo', 0, 0, 'lfo')
@@ -200,8 +201,9 @@ test('mixed LFO routes retain reactive output instead of bypassing unsupported t
       { id: 'b', sourceId: 'knob', sourceParameter: 'value', targetId: 'pad', targetParameter: 'filterFrequency' },
     ] }, editing: false, wiring: false, settingsOpen: false, volumeMode: false, bpm: 120 })
     let beforeMount
-    const vueMock = { ...vue, onBeforeMount: (callback) => { beforeMount = callback },
+    const vueMock = { ...vue, inject: () => null, onBeforeMount: (callback) => { beforeMount = callback },
       onMounted: () => {}, onBeforeUnmount: () => {}, onUnmounted: () => {} }
+    modules.tone = { immediate: () => 0 }
     modules['../audio/bankAudio'] = { BankAudio: class {
       update() { return false }
       hasModulationMonitor(id) { return id === 'knob' }
@@ -218,6 +220,7 @@ test('mixed LFO routes retain reactive output instead of bypassing unsupported t
       recordedNotes: () => [],
       loopPlayheads: vue.ref(new Map()), loopEditorPlayheads: vue.ref(new Map()),
     }) }
+    await loadGridComposables(modules, vueMock)
     const source = await readFile(new URL('../src/components/GrooveGrid.vue', import.meta.url), 'utf8')
     const script = compileScript(parse(source).descriptor, { id: 'grid' }).content
     const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText

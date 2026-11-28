@@ -2,7 +2,7 @@
 import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, shallowReactive, watch } from 'vue'
 import { createControl, nextLoopQuantize, MAX_GRID_COLUMNS, MAX_GRID_ROWS, type Connection, type GridItem, type GridLayout, type GridItemType, type HeldNote, type ParameterOutput, type RepeatDivision, type SubGridSettings } from '../grid'
 import { inputs, outputs } from '../parameters'
-import { numericSignal, type BoundaryNumeric, type NumericSignal } from '../modulation'
+import type { BoundaryNumeric, NumericSignal } from '../modulation'
 import * as Tone from 'tone'
 import MPCPad from './widgets/MPCPad.vue'
 import Knob from './UI/Knob.vue'
@@ -37,6 +37,7 @@ import { useGridAudioGraph } from './useGridAudioGraph'
 import { useGridWiring } from './useGridWiring'
 import { useGridNoteRouting, type BoundaryNote, type BoundaryNoteEvent } from './useGridNoteRouting'
 import { useGridSelectorRouting } from './useGridSelectorRouting'
+import { useGridNumericBoundary } from './useGridNumericBoundary'
 import { useSubgridPresetPicker } from './useSubgridPresetPicker'
 import { uncachedDrumIds } from './drumCacheEligibility'
 import { cloneClip } from '../loopRows'
@@ -110,7 +111,7 @@ watch(displayedAudioError, (error) => emit('audioError', error))
 watch(() => props.layout.items.map((item) => item.id), (ids) => {
   for (const id of nestedAudioErrors.keys()) if (!ids.includes(id)) nestedAudioErrors.delete(id)
   for (const map of [padDisplays, instrumentPadDisplays, toneNoteDisplays, padDisplayRefs, instrumentPadDisplayRefs, toneNoteDisplayRefs,
-    controlOutputHandlers, controlOutputListenerSets, instrumentLiveNoteHandlers, instrumentPadListenerSets]) {
+    controlOutputListenerSets, instrumentPadListenerSets]) {
     for (const id of map.keys()) if (!ids.includes(id)) map.delete(id)
   }
 })
@@ -173,7 +174,20 @@ const newControl = ref(false)
 const addPosition = ref<{ x: number; y: number } | null>(null)
 const signals = reactive(new Map<string, number>())
 const wheelPositions = reactive(new Map<string, number>())
-const boundaryOutputSignals = reactive(new Map<string, NumericSignal>())
+const numericBoundary = useGridNumericBoundary({
+  layout: () => props.layout,
+  ownerSettings: () => props.ownerSettings,
+  boundaryNumeric: () => props.boundaryNumeric,
+  modulationLayout: () => modulationLayout.value,
+  selectorPortWires: () => selectorPortWires.value,
+  effectiveSignals: () => effectiveSignals.value,
+  displayItems: () => displayItems.value,
+  signals,
+  emit: (portId, signal) => emit('boundaryNumeric', portId, signal),
+})
+const {
+  boundaryOutputSignals, resolvedBoundaryNumeric, modulationBoundaryInputs, setBoundaryOutput, boundaryNumericForSubGrid,
+} = numericBoundary
 const selectorRouting = useGridSelectorRouting({
   layout: () => props.layout,
   ownerSettings: () => props.ownerSettings,
@@ -287,62 +301,11 @@ watch(() => renderedItems.value.flatMap(({ item, original }) => {
     if (signals.get(key) !== entry.value) signals.set(key, entry.value)
   }
 }, { immediate: true })
-function resolvedBoundaryNumeric(): BoundaryNumeric[] {
-  return (props.boundaryNumeric ?? []).flatMap((entry) => {
-    const port = props.ownerSettings?.exposedPorts.find((candidate) =>
-      candidate.id === entry.portId && candidate.kind === 'numeric' && candidate.direction === 'input')
-    return port?.itemId && port.parameterId
-      ? [{ ...entry, wire: { ...entry.wire, targetId: port.itemId, targetParameter: port.parameterId } }] : []
-  })
-}
-function modulationBoundaryInputs() {
-  return new Set(resolvedBoundaryNumeric().map(({ wire }) => `${wire.targetId}:${wire.targetParameter}`))
-}
+numericBoundary.start()
 function automatedModWheels() {
   return new Set(props.layout.items.filter((item) => item.type === 'mod-wheel' &&
     displayedAutomation(item.id, 'value') !== undefined).map((item) => item.id))
 }
-function setBoundaryOutput(id: string, port: string, signal?: NumericSignal) {
-  const key = `${id}:${port}`
-  if (!signal) {
-    boundaryOutputSignals.delete(key)
-    signals.delete(key)
-  } else {
-    boundaryOutputSignals.set(key, signal)
-    signals.set(key, signal.value)
-  }
-}
-function boundaryNumericForSubGrid(id: string): BoundaryNumeric[] {
-  const result = resolvedBoundaryNumeric().filter((entry) => entry.wire.targetId === id)
-    .map((entry) => ({ ...entry, portId: entry.wire.targetParameter }))
-  const target = props.layout.items.find((item) => item.id === id)
-  if (!target) return result
-  for (const wire of props.layout.connections) {
-    if (wire.targetId !== id || !inputs(target).some((port) => port.id === wire.targetParameter && port.kind === 'number')) continue
-    const signal = numericSignal(modulationLayout.value, wire, effectiveSignals.value,
-      (sourceId) => displayItems.value.find((item) => item.id === sourceId), resolvedBoundaryNumeric(), boundaryOutputSignals)
-    if (signal) result.push({ portId: wire.targetParameter, wire, signal })
-  }
-  return result
-}
-watch(() => (props.ownerSettings?.exposedPorts ?? []).filter((port) => port.kind === 'numeric' &&
-  port.direction === 'output' && port.itemId && port.parameterId).map((port) => {
-  const item = props.layout.items.find((entry) => entry.id === port.itemId)
-  const wire: Connection | undefined = item?.type === 'output-selector'
-    ? selectorPortWires.value.find((entry) => entry.targetParameter === port.id)
-    : { id: '', sourceId: port.itemId!, sourceParameter: port.parameterId!, targetId: '', targetParameter: '' }
-  const signal = wire && numericSignal(modulationLayout.value, wire, effectiveSignals.value,
-    (id) => displayItems.value.find((item) => item.id === id), resolvedBoundaryNumeric(), boundaryOutputSignals)
-  return { id: port.id, signal }
-}), (current, previous) => {
-  for (const entry of previous ?? []) if (!current.some((port) => port.id === entry.id)) emit('boundaryNumeric', entry.id, undefined)
-  for (const entry of current) {
-    if (!previous || !previous.some((port) => port.id === entry.id && port.signal?.value === entry.signal?.value &&
-      port.signal?.min === entry.signal?.min && port.signal?.max === entry.signal?.max)) {
-      emit('boundaryNumeric', entry.id, entry.signal)
-    }
-  }
-}, { immediate: true })
 function audioGraphSignalInputs() {
   const excluded = new Set(props.layout.items.flatMap((item) => {
     if (item.type === 'lfo' || (item.type === 'tone-element' && item.settings.elementType === 'envelope')) {
@@ -760,6 +723,14 @@ function saveItem(item: GridItem) {
   message.value = ''
 }
 
+function isRoutedOutput(id: string, parameter: string, includeUnconnected = false) {
+  return props.layout.connections.some((connection) =>
+    connection.sourceId === id && connection.sourceParameter === parameter) ||
+    !!props.ownerSettings?.exposedPorts.some((port) =>
+      port.direction === 'output' && port.itemId === id && port.parameterId === parameter &&
+      (includeUnconnected || props.connectedPorts?.includes(port.id)))
+}
+
 function handleOutput(item: GridItem, output: ParameterOutput, user = false) {
   const original = props.layout.items.find((entry) => entry.id === item.id)
   if (!original) return
@@ -793,19 +764,9 @@ function handleOutput(item: GridItem, output: ParameterOutput, user = false) {
     wheelPositions.set(item.id, output.wheelPosition)
   }
   const sourceParameter = outputs(item).find((parameter) => parameter.id === output.parameter)
-  const exposedOutputInUse = (parameter: string) => !!props.ownerSettings?.exposedPorts.some((port) =>
-    port.direction === 'output' && port.itemId === item.id && port.parameterId === parameter &&
-    props.connectedPorts?.includes(port.id))
-  const trackPressure = output.parameter !== 'pressure' ||
-    props.layout.connections.some((connection) => connection.sourceId === item.id && connection.sourceParameter === 'pressure') ||
-    !!props.ownerSettings?.exposedPorts.some((port) => port.direction === 'output' &&
-      port.itemId === item.id && port.parameterId === 'pressure')
-  const recordVelocity = output.parameter !== 'velocity' ||
-    props.layout.connections.some((connection) => connection.sourceId === item.id && connection.sourceParameter === 'velocity') ||
-    exposedOutputInUse('velocity')
-  const recordGate = output.parameter !== 'gate' ||
-    props.layout.connections.some((connection) => connection.sourceId === item.id && connection.sourceParameter === 'gate') ||
-    exposedOutputInUse('gate')
+  const trackPressure = output.parameter !== 'pressure' || isRoutedOutput(item.id, 'pressure', true)
+  const recordVelocity = output.parameter !== 'velocity' || isRoutedOutput(item.id, 'velocity')
+  const recordGate = output.parameter !== 'gate' || isRoutedOutput(item.id, 'gate')
   const trackSignal = output.parameter === 'pressure' ? trackPressure
     : output.parameter === 'velocity' ? recordVelocity
       : output.parameter === 'gate' ? recordGate : true
@@ -820,9 +781,7 @@ function handleOutput(item: GridItem, output: ParameterOutput, user = false) {
   const touched = wasActive || liveControls.has(item.id) ||
     (user && output.parameter === 'velocity' && (original.type === 'pad' || original.type === 'instrument-pad' || original.type === 'piano-roll')) ||
     (delayedTime !== undefined && user && output.parameter === 'gate')
-  const recordPressure = output.parameter !== 'pressure' ||
-    props.layout.connections.some((connection) => connection.sourceId === item.id && connection.sourceParameter === 'pressure') ||
-    exposedOutputInUse('pressure')
+  const recordPressure = output.parameter !== 'pressure' || isRoutedOutput(item.id, 'pressure')
   if (props.playing && !props.editing && recordable && recordPressure && recordVelocity && recordGate && touched &&
     (user || output.user) && (original.type !== 'knob' || output.pointer === true) && sourceParameter?.kind === 'number') {
     bankEvents.emit({ kind: 'live-automation', bankId, sourceId: item.id, parameter: output.parameter,
@@ -842,48 +801,30 @@ function handleOutput(item: GridItem, output: ParameterOutput, user = false) {
   routeNote(item.id, output)
 }
 
-const controlOutputHandlers = new Map<string, (output: ParameterOutput) => void>()
 const controlOutputListenerSets = new Map<string, { output: (output: ParameterOutput) => void }>()
-function controlOutputHandler(id: string) {
-  let handler = controlOutputHandlers.get(id)
-  if (!handler) {
-    handler = (output) => {
-      const item = displayItems.value.find((entry) => entry.id === id) ??
-        props.layout.items.find((entry) => entry.id === id)
-      if (item) handleOutput(item, output, true)
-    }
-    controlOutputHandlers.set(id, handler)
-  }
-  return handler
-}
 function controlOutputListeners(id: string) {
   let listeners = controlOutputListenerSets.get(id)
   if (!listeners) {
-    listeners = { output: controlOutputHandler(id) }
+    listeners = { output: (output) => {
+      const item = displayItems.value.find((entry) => entry.id === id) ??
+        props.layout.items.find((entry) => entry.id === id)
+      if (item) handleOutput(item, output, true)
+    } }
     controlOutputListenerSets.set(id, listeners)
   }
   return listeners
 }
-const instrumentLiveNoteHandlers = new Map<string, (note: number, on: boolean, velocity: number, bend?: number, time?: number) => void>()
 const instrumentPadListenerSets = new Map<string, {
   output: (output: ParameterOutput) => void
   liveNote: (note: number, on: boolean, velocity: number, bend?: number, time?: number) => void
   choke: (group: number, time?: number) => void
 }>()
-function instrumentLiveNoteHandler(id: string) {
-  let handler = instrumentLiveNoteHandlers.get(id)
-  if (!handler) {
-    handler = (note, on, velocity, bend, time) => captureNote(id, note, on, velocity, bend, time)
-    instrumentLiveNoteHandlers.set(id, handler)
-  }
-  return handler
-}
 function instrumentPadListeners(id: string) {
   let listeners = instrumentPadListenerSets.get(id)
   if (!listeners) {
     listeners = {
-      output: controlOutputHandler(id),
-      liveNote: instrumentLiveNoteHandler(id),
+      output: controlOutputListeners(id).output,
+      liveNote: (note, on, velocity, bend, time) => captureNote(id, note, on, velocity, bend, time),
       choke: (group, time) => {
         for (const item of props.layout.items) {
           if (item.type === 'instrument-pad' && item.id !== id && item.settings.chokeGroup === group) {
@@ -902,12 +843,7 @@ function routedPadSignalKeys() {
   for (const item of props.layout.items) {
     if (item.type !== 'pad' && item.type !== 'instrument-pad') continue
     for (const parameter of padSignalParameters) {
-      const wired = props.layout.connections.some((connection) =>
-        connection.sourceId === item.id && connection.sourceParameter === parameter)
-      const exposed = props.ownerSettings?.exposedPorts.some((port) =>
-        port.direction === 'output' && port.itemId === item.id && port.parameterId === parameter &&
-        (parameter === 'pressure' || props.connectedPorts?.includes(port.id)))
-      if (wired || exposed) keys.push(`${item.id}:${parameter}`)
+      if (isRoutedOutput(item.id, parameter, parameter === 'pressure')) keys.push(`${item.id}:${parameter}`)
     }
   }
   return keys
