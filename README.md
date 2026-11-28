@@ -5,6 +5,7 @@ GroovePad is a highly customizable, modular, flexible and open-source music groo
 ## Brief list of features
 
 - 303, 808, 909 Synths (More and better synth models are planned)
+  - Unmodulated 808/909 drums cache recently used sound variants. Repeated noise and overlapping hits may sound slightly different from live synthesis.
 
 - A feature rich sampler:
   - supports toggleable loops and hits.
@@ -17,7 +18,7 @@ GroovePad is a highly customizable, modular, flexible and open-source music groo
 - A fully modular grid where everything can be rearranged and resized with the following elements currently implemented and many more planned:
   - Instruments
   - Knobs, Faders and modwheel
-  - LFOs and Envelopes
+  - LFOs and Envelopes. LFO control updates follow 32nd-note intervals at the current tempo, including when playback is stopped; audio-rate modulation remains continuous.
   - Arppegiator (More "MIDI" stuff will be added)
   - Pads, pad grids, piano rolls.
   - A loop sequencer that can record notes and automation on any other compoenent!

@@ -34,6 +34,7 @@ import { useGridInteraction } from './useGridInteraction'
 import { BankEventBus, TransportClock } from '../sequencedLoop'
 import type { Bank } from '../project'
 import { useGridPlayback } from './useGridPlayback'
+import { uncachedDrumIds } from './drumCacheEligibility'
 import { cloneClip } from '../loopRows'
 import { pasteSubGridLayout, type SubGridClipboard } from '../subGridClipboard'
 import SubGridConfigDialog from './SubGridConfigDialog.vue'
@@ -242,6 +243,7 @@ onBeforeUnmount(() => clearTimeout(selectorFlashTimer))
 const clock = props.transportClock ?? new TransportClock()
 const bankId = props.bankId ?? ''
 const bankEvents = props.bankEvents ?? new BankEventBus()
+const uncachedDrums = computed(() => uncachedDrumIds(props.layout, bankId, props.banks, props.ownerSettings?.exposedPorts))
 const selectorPortWires = computed(() => {
   const used = new Set(props.layout.connections.map((wire) => wire.id))
   return (props.ownerSettings?.exposedPorts ?? []).flatMap((port) => {
@@ -1582,10 +1584,10 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
           <div v-show="!editing && !wiring && !volumeMode" class="grid-item-component" :class="{ rotated: item.orientation === 'vertical' }">
             <MPCPad v-if="item.type === 'pad' && original.type === 'pad'" :ref="padDisplayRef(item.id)" :label="original.label" :settings="original.settings" :rotated="original.orientation === 'vertical'" :repeat-division="repeatDivision" :bpm="bpm" :playing="playing" :transport-clock="clock" v-on="controlOutputListeners(item.id)" />
             <Knob v-else-if="item.type === 'knob'" :ref="(instance) => setKnobDisplay(item.id, instance)" :label="item.label" :settings="item.settings" :rotated="item.orientation === 'vertical'" emit-initial @output="handleOutput(item, $event)" @activity="controlActivity(item.id, $event)" />
-            <LFO v-else-if="item.type === 'lfo'" :label="item.label" :settings="item.settings" :bpm="bpm" :source-id="item.id" :sample-lfo="sampleLfo" :publish-value="(value, available) => publishLfo(item, value, available)" />
+            <LFO v-else-if="item.type === 'lfo'" :label="item.label" :settings="item.settings" :bpm="bpm" :playing="playing" :transport-clock="transportClock" :source-id="item.id" :sample-lfo="sampleLfo" :publish-value="(value, available) => publishLfo(item, value, available)" />
             <ModWheel v-else-if="item.type === 'mod-wheel'" :label="item.label" :settings="item.settings" :rotated="item.orientation === 'vertical'" :automation-value="displayedAutomation(item.id, 'value')" @output="handleOutput(item, $event)" @activity="controlActivity(item.id, $event)" />
             <PianoRoll v-else-if="item.type === 'piano-roll' && original.type === 'piano-roll'" :label="original.label" :settings="original.settings" :rotated="original.orientation === 'vertical'" :repeat-division="repeatDivision" :bpm="bpm" :playing="playing" :transport-clock="clock" v-on="controlOutputListeners(item.id)" />
-            <InstrumentPad v-else-if="item.type === 'instrument-pad' && original.type === 'instrument-pad'" :ref="instrumentPadDisplayRef(item.id)" :key="original.settings.instrumentType" :label="original.label" :settings="original.settings" :audio-output="audioGraph?.getOutput(item.id)" :audio-unavailable="!audioGraph?.getOutput(item.id)" :disabled="!audioGraph?.getOutput(item.id)" :filter-frequency-signal="audioGraph?.getInstrumentFilterFrequency(item.id)" :set-filter-frequency="(value) => audioGraph?.setInstrumentFilterFrequency(item.id, value)" :rotated="original.orientation === 'vertical'" :repeat-division="repeatDivision" :bpm="bpm" :playing="playing" :transport-clock="clock" v-on="instrumentPadListeners(item.id)" />
+            <InstrumentPad v-else-if="item.type === 'instrument-pad' && original.type === 'instrument-pad'" :ref="instrumentPadDisplayRef(item.id)" :key="original.settings.instrumentType" :label="original.label" :settings="original.settings" :audio-output="audioGraph?.getOutput(item.id)" :audio-unavailable="!audioGraph?.getOutput(item.id)" :disabled="!audioGraph?.getOutput(item.id)" :cache-drums="!editing && !settingsOpen && !uncachedDrums.has(item.id)" :filter-frequency-signal="audioGraph?.getInstrumentFilterFrequency(item.id)" :set-filter-frequency="(value) => audioGraph?.setInstrumentFilterFrequency(item.id, value)" :rotated="original.orientation === 'vertical'" :repeat-division="repeatDivision" :bpm="bpm" :playing="playing" :transport-clock="clock" v-on="instrumentPadListeners(item.id)" />
             <OutputSelector v-else-if="item.type === 'output-selector'" :label="item.label"
               :destination="selectorDestination(item)" :value="selectorValue(item)"
               :flash-sequence="selectorFlash?.sourceId === item.id ? selectorFlash.sequence : 0"

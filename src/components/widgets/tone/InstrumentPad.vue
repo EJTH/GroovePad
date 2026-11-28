@@ -7,7 +7,7 @@ import { Bass303, DrumKit, InstrumentFactory, SampleHit, SampleLoop, type Instru
 import type { SampleHitParams, SampleLoopParams } from '../../../instruments/types'
 import MPCPad from '../MPCPad.vue'
 
-const props = defineProps<{ label: string; settings: InstrumentPadSettings; rotated?: boolean; repeatDivision?: RepeatDivision; bpm?: number; playing?: boolean; transportClock?: TransportClock; disabled?: boolean; audioOutput?: Tone.InputNode; audioUnavailable?: boolean;
+const props = defineProps<{ label: string; settings: InstrumentPadSettings; rotated?: boolean; repeatDivision?: RepeatDivision; bpm?: number; playing?: boolean; transportClock?: TransportClock; disabled?: boolean; audioOutput?: Tone.InputNode; audioUnavailable?: boolean; cacheDrums?: boolean;
   filterFrequencySignal?: Tone.Signal; setFilterFrequency?: (value: number) => void }>()
 const emit = defineEmits<{ output: [output: ParameterOutput]; liveNote: [note: number, on: boolean, velocity: number, bend?: number]; choke: [group: number] }>()
 const error = ref('')
@@ -161,6 +161,7 @@ function syncNote(time = Tone.immediate()) {
     try {
       instrument ??= InstrumentFactory.create(currentSettings.instrumentType, effectiveInstrumentParams(), props.audioOutput)
       if (instrument instanceof Bass303 && props.filterFrequencySignal) instrument.setFilterFrequencySignal(props.filterFrequencySignal)
+      if (instrument instanceof DrumKit) instrument.setCacheEnabled(!!props.cacheDrums)
       syncParameters()
       instrument.setPitchBend?.(bend, time)
       const result = instrument.trigger(velocity, note, time)
@@ -319,6 +320,9 @@ watch(() => props.repeatDivision, (division) => {
   padWidget?.setRepeatDivision(currentSettings.mode === 'trigger' ? division : undefined)
 })
 watch(() => props.audioUnavailable, () => syncNote(), { flush: 'sync' })
+watch(() => props.cacheDrums, (enabled) => {
+  if (instrument instanceof DrumKit) instrument.setCacheEnabled(!!enabled)
+}, { flush: 'sync' })
 watch([() => props.playing, () => props.audioUnavailable], ([playing]) => {
   if (!playing) failedPreparation = undefined
   else prepareSample()

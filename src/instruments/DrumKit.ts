@@ -18,6 +18,34 @@ type DrumVoice =
   | { kind: 'rim'; body: Tone.Synth; noise: NoiseLayer }
   | { kind: 'tom'; membrane: Tone.MembraneSynth }
 
+interface CachedDrum {
+  state: 'pending' | 'rendering' | 'ready' | 'failed'
+  render: () => Promise<AudioBuffer>
+  buffer?: AudioBuffer
+}
+
+const drumCache = new Map<string, CachedDrum>()
+const maxCachedDrums = 16
+let renderingDrum = false
+
+function renderNextDrum() {
+  if (renderingDrum) return
+  const entry = [...drumCache.values()].find((candidate) => candidate.state === 'pending')
+  if (!entry) return
+  renderingDrum = true
+  entry.state = 'rendering'
+  void entry.render().then((buffer) => {
+    entry.buffer = buffer
+    entry.state = 'ready'
+  }).catch((error: unknown) => {
+    entry.state = 'failed'
+    console.error('Drum sound cache render failed:', error)
+  }).finally(() => {
+    renderingDrum = false
+    setTimeout(renderNextDrum, 0)
+  })
+}
+
 export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
   readonly type: T
   readonly params: DrumKitParams
@@ -25,9 +53,13 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
   private voice: DrumVoice
   private envelopes: Tone.Envelope[] = []
   private pitchBend = 0
+  private cacheEnabled = false
+  private readonly cachedSources = new Set<Tone.ToneBufferSource>()
+  private readonly offlineContext?: Tone.OfflineContext
 
-  constructor(params: Partial<DrumKitParams>, type: T, output?: Tone.InputNode) {
+  constructor(params: Partial<DrumKitParams>, type: T, output?: Tone.InputNode, offlineContext?: Tone.OfflineContext) {
     this.type = type
+    this.offlineContext = offlineContext
     this.params = {
       drum: params.drum ?? 'kick',
       pitch: params.pitch ?? 150,
@@ -37,14 +69,25 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
       tone: params.tone ?? 0.7,
     }
 
-    this.masterGain = new Tone.Gain(10 ** (this.params.volume / 20))
+    this.masterGain = offlineContext
+      ? new Tone.Gain({ context: offlineContext, gain: 10 ** (this.params.volume / 20) })
+      : new Tone.Gain(10 ** (this.params.volume / 20))
     if (output) this.masterGain.connect(output)
     else this.masterGain.toDestination()
     this.voice = this.createVoice(this.params.drum)
     this.updateTone()
   }
 
+  setCacheEnabled(enabled: boolean): void {
+    this.cacheEnabled = enabled
+  }
+
   trigger(velocity: number, _note?: number, now = Tone.immediate()): void {
+    if (this.cacheEnabled && this.playCached(velocity, now)) return
+    this.triggerLive(velocity, now)
+  }
+
+  private triggerLive(velocity: number, now: number): void {
     const level = Math.max(0, Math.min(1, velocity / 127))
     const pitchScale = 2 ** (this.pitchBend / 12) * this.params.pitch / 150
     const hit = (duration: number): number => Math.max(0.02, Math.min(duration, this.params.envelope.decay * 2))
@@ -71,6 +114,63 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
         this.voice.membrane.triggerAttackRelease(Math.max(50, 125 * pitchScale), hit(0.22), now, level)
         break
     }
+  }
+
+  private playCached(velocity: number, time: number): boolean {
+    const { drum, pitch, envelope, tonality, tone } = this.params
+    const duration = Math.max(0.45, envelope.attack + envelope.decay) + envelope.release + 0.5
+    if (!Number.isFinite(duration) || duration > 4) return false
+    const sampleRate = Tone.getContext().sampleRate
+    const key = JSON.stringify([this.type, drum, pitch, envelope.attack, envelope.decay, envelope.sustain,
+      envelope.release, tonality, tone, velocity, this.pitchBend, sampleRate])
+    let entry = drumCache.get(key)
+    if (entry) {
+      drumCache.delete(key)
+      drumCache.set(key, entry)
+    } else {
+      const params = { ...this.params, volume: 0, envelope: { ...envelope } }
+      const bend = this.pitchBend
+      const type = this.type
+      entry = {
+        state: 'pending',
+        render: async () => {
+          const context = new Tone.OfflineContext(2, duration, sampleRate)
+          let instrument: DrumKit<T> | undefined
+          try {
+            instrument = new DrumKit(params, type, context.destination, context)
+            instrument.setPitchBend(bend, 0)
+            instrument.triggerLive(velocity, 0)
+            const rendered = await context.render()
+            const buffer = rendered.get()
+            if (!buffer) throw new Error('Offline drum render produced no audio buffer')
+            return buffer
+          } finally {
+            instrument?.dispose()
+            await context.close()
+          }
+        },
+      }
+      drumCache.set(key, entry)
+      if (drumCache.size > maxCachedDrums) drumCache.delete(drumCache.keys().next().value!)
+      setTimeout(renderNextDrum, 0)
+    }
+    if (entry.state !== 'ready' || !entry.buffer) return false
+    const player = new Tone.ToneBufferSource({
+      url: entry.buffer,
+      onended: () => {
+        this.cachedSources.delete(player)
+        player.dispose()
+      },
+    }).connect(this.masterGain)
+    this.cachedSources.add(player)
+    try {
+      player.start(time)
+    } catch (error) {
+      this.cachedSources.delete(player)
+      player.dispose()
+      throw error
+    }
+    return true
   }
 
   release(_id?: string, _time = Tone.immediate()): void {}
@@ -122,9 +222,11 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
 
   private createVoice(drum: DrumType): DrumVoice {
     const envelope = { ...this.params.envelope }
+    const context = this.offlineContext ? { context: this.offlineContext } : {}
     switch (drum) {
       case 'kick': {
         const membrane = new Tone.MembraneSynth({
+          ...context,
           pitchDecay: this.type === '909' ? 0.025 : 0.04,
           octaves: this.type === '909' ? 5 : 6,
           oscillator: { type: 'sine' },
@@ -138,6 +240,7 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
       }
       case 'snare': {
         const body = new Tone.Synth({
+          ...context,
           oscillator: { type: 'sine' },
           envelope,
         }).connect(this.masterGain)
@@ -148,6 +251,7 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
       case 'closed-hat':
       case 'open-hat': {
         const synth = new Tone.MetalSynth({
+          ...context,
           harmonicity: this.type === '909' ? 5.5 : 5.1,
           modulationIndex: this.type === '909' ? 45 : 32,
           resonance: this.type === '909' ? 7000 : 6000,
@@ -159,6 +263,7 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
       }
       case 'rim': {
         const body = new Tone.Synth({
+          ...context,
           oscillator: { type: 'sine' },
           envelope,
         }).connect(this.masterGain)
@@ -168,6 +273,7 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
       }
       case 'tom': {
         const membrane = new Tone.MembraneSynth({
+          ...context,
           pitchDecay: 0.08,
           octaves: 3,
           oscillator: { type: 'sine' },
@@ -186,11 +292,12 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
     envelope: ADSREnvelope,
   ): NoiseLayer {
     const synth = new Tone.NoiseSynth({
+      ...(this.offlineContext ? { context: this.offlineContext } : {}),
       noise: { type: 'white' },
       envelope: { ...envelope },
     })
-    const gain = new Tone.Gain(gainLevel)
-    const filter = new Tone.Filter({ type: filterType, frequency, Q: 0.7 })
+    const gain = this.offlineContext ? new Tone.Gain({ context: this.offlineContext, gain: gainLevel }) : new Tone.Gain(gainLevel)
+    const filter = new Tone.Filter({ ...(this.offlineContext ? { context: this.offlineContext } : {}), type: filterType, frequency, Q: 0.7 })
     synth.connect(gain)
     gain.connect(filter)
     filter.connect(this.masterGain)
@@ -227,7 +334,7 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
   }
 
   private updateTone(): void {
-    const now = Tone.immediate()
+    const now = this.offlineContext?.immediate() ?? Tone.immediate()
     if (this.voice.kind === 'snare') {
       this.voice.noise.filter.frequency.setValueAtTime(2500 + this.params.tone * 6500, now)
     } else if (this.voice.kind === 'rim') {
@@ -238,6 +345,8 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
   }
 
   dispose(): void {
+    for (const source of this.cachedSources) source.dispose()
+    this.cachedSources.clear()
     this.disposeVoice(this.voice)
     this.masterGain.dispose()
   }
