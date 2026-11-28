@@ -454,7 +454,7 @@ interface PadDisplay {
 interface InstrumentPadDisplay {
   setPlaybackNotes(notes: HeldNote[], loopNotes: HeldNote[], time?: number): void
   setDisplaySettings(settings: Extract<GridItem, { type: 'instrument-pad' }>['settings']): void
-  choke(): void
+  choke(time?: number): void
 }
 interface ToneNoteDisplay {
   setPlaybackNotes(notes: HeldNote[], time?: number): void
@@ -637,8 +637,14 @@ watch(() => props.editing, (editing) => {
     addPosition.value = null
     interaction.value = null
     dropAction.value = null
+    subgridConfig.value = false
+    subgridSettingsOpen.value = false
     message.value = ''
   }
+})
+
+watch(() => props.configurationMode, (configurationMode) => {
+  if (!configurationMode) configuringId.value = null
 })
 
 watch(() => props.wiring, (wiring) => {
@@ -882,16 +888,16 @@ function controlOutputListeners(id: string) {
   }
   return listeners
 }
-const instrumentLiveNoteHandlers = new Map<string, (note: number, on: boolean, velocity: number, bend?: number) => void>()
+const instrumentLiveNoteHandlers = new Map<string, (note: number, on: boolean, velocity: number, bend?: number, time?: number) => void>()
 const instrumentPadListenerSets = new Map<string, {
   output: (output: ParameterOutput) => void
-  liveNote: (note: number, on: boolean, velocity: number, bend?: number) => void
-  choke: (group: number) => void
+  liveNote: (note: number, on: boolean, velocity: number, bend?: number, time?: number) => void
+  choke: (group: number, time?: number) => void
 }>()
 function instrumentLiveNoteHandler(id: string) {
   let handler = instrumentLiveNoteHandlers.get(id)
   if (!handler) {
-    handler = (note, on, velocity, bend) => captureNote(id, note, on, velocity, bend)
+    handler = (note, on, velocity, bend, time) => captureNote(id, note, on, velocity, bend, time)
     instrumentLiveNoteHandlers.set(id, handler)
   }
   return handler
@@ -902,10 +908,10 @@ function instrumentPadListeners(id: string) {
     listeners = {
       output: controlOutputHandler(id),
       liveNote: instrumentLiveNoteHandler(id),
-      choke: (group) => {
+      choke: (group, time) => {
         for (const item of props.layout.items) {
           if (item.type === 'instrument-pad' && item.id !== id && item.settings.chokeGroup === group) {
-            instrumentPadDisplays.get(item.id)?.choke()
+            instrumentPadDisplays.get(item.id)?.choke(time)
           }
         }
       },
@@ -1686,8 +1692,16 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
     <div v-if="openSubgrid" class="subgrid-navigation">
       <button type="button" @click="leaveSubgrid">Back</button>
       <strong>{{ openSubgrid.label }}</strong>
-      <button type="button" :aria-pressed="subgridConfig" @click="subgridConfig = !subgridConfig">CFG</button>
-      <button type="button" @click="subgridSettingsOpen = true">Grid settings</button>
+      <button v-if="editing" type="button" class="subgrid-icon-button" aria-label="Configure inputs and outputs"
+        title="Configure IO and control surface" :aria-pressed="subgridConfig" @click="subgridConfig = !subgridConfig">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 3h4v4H4zM5 1v2M7 1v2M6 7v2c0 6 12 0 12 6v2M16 17h4v4h-4zM17 21v2M19 21v2" />
+        </svg>
+      </button>
+      <button v-if="editing" type="button" class="subgrid-icon-button" aria-label="Grid settings"
+        title="Grid settings" @click="subgridSettingsOpen = true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 12h16M12 4v16" /></svg>
+      </button>
     </div>
     <template v-for="item in layout.items" :key="item.id">
       <GrooveGrid v-if="item.type === 'sub-grid' && audioGraph?.getInput(item.id) && audioGraph?.getOutput(item.id)"

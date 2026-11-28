@@ -9,7 +9,7 @@ import MPCPad from '../MPCPad.vue'
 
 const props = defineProps<{ label: string; settings: InstrumentPadSettings; rotated?: boolean; repeatDivision?: RepeatDivision; bpm?: number; playing?: boolean; transportClock?: TransportClock; disabled?: boolean; audioOutput?: Tone.InputNode; audioUnavailable?: boolean; cacheDrums?: boolean;
   filterFrequencySignal?: Tone.Signal; setFilterFrequency?: (value: number) => void }>()
-const emit = defineEmits<{ output: [output: ParameterOutput]; liveNote: [note: number, on: boolean, velocity: number, bend?: number]; choke: [group: number] }>()
+const emit = defineEmits<{ output: [output: ParameterOutput]; liveNote: [note: number, on: boolean, velocity: number, bend?: number, time?: number]; choke: [group: number, time?: number] }>()
 const error = ref('')
 interface PadWidget {
   setRepeatDivision(division?: RepeatDivision): void
@@ -142,7 +142,7 @@ function syncNote(time = Tone.immediate()) {
     }
     return
   }
-  if (key && currentSettings.chokeGroup !== undefined) emit('choke', currentSettings.chokeGroup)
+  if (key && currentSettings.chokeGroup !== undefined) emit('choke', currentSettings.chokeGroup, time)
   currentKey = key
   const request = ++generation
   instrument?.release(undefined, time)
@@ -196,7 +196,7 @@ function syncHitNotes(time = Tone.immediate()) {
       continue
     }
     if (!emittedChoke && currentSettings.chokeGroup !== undefined) {
-      emit('choke', currentSettings.chokeGroup)
+      emit('choke', currentSettings.chokeGroup, time)
       emittedChoke = true
     }
     hitNotes.set(id, note)
@@ -247,14 +247,14 @@ function handlePadOutput(output: ParameterOutput) {
       if (output.value > 0) {
         inputsMuted = !inputsMuted
         syncPadDisplay()
-        syncNote()
+        syncNote(output.time)
       }
       return
     }
     const pressed = output.value > 0
-    if (pressed !== localPressed) emit('liveNote', 60, pressed, localVelocity)
+    if (pressed !== localPressed) emit('liveNote', 60, pressed, localVelocity, undefined, output.time)
     localPressed = pressed
-    syncNote()
+    syncNote(output.time)
   }
 }
 
