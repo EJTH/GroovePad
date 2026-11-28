@@ -7,6 +7,7 @@ import SampleAssetsDialog from './components/SampleAssetsDialog.vue'
 import SettingsDialog from './components/UI/SettingsDialog.vue'
 import TempoDialog from './components/TempoDialog.vue'
 import NumericSetting from './components/UI/NumericSetting.vue'
+import ToastMessage from './components/UI/ToastMessage.vue'
 import ToolBar from './components/ToolBar.vue'
 import PresetFilters from './components/PresetFilters.vue'
 import { gridScopes, MAX_GRID_COLUMNS, MAX_GRID_ROWS, type GridLayout, type ToolMode, type RepeatDivision } from './grid'
@@ -581,6 +582,7 @@ onUnmounted(() => {
     <button type="button" :disabled="busy" @click="newProject">Replace saved project</button>
   </div>
   <main v-else class="app">
+    <div id="toast-region" class="toast-region" aria-label="Notifications"></div>
     <header class="header">
       <div class="header-controls">
       <section class="transport" aria-label="Transport">
@@ -677,35 +679,24 @@ onUnmounted(() => {
         </template>
       </div>
     </header>
-    <div v-if="updateAvailable" class="update-banner" role="status">
-      <span>{{ recordingState === 'idle' ? 'An update is ready. Updating reloads the app and stops playback.' : 'An update is ready. Stop recording before updating.' }}</span>
-      <button type="button" :disabled="updating || recordingState !== 'idle'" @click="applyUpdate">
+    <ToastMessage v-if="updateAvailable" :message="recordingState === 'idle' ? 'An update is ready. Updating reloads the app and stops playback.' : 'An update is ready. Stop recording before updating.'">
+      <button type="button" class="toast-action" :disabled="updating || recordingState !== 'idle'" @click="applyUpdate">
         {{ updating ? 'Updating…' : 'Update' }}
       </button>
-      <span v-if="updateError" role="alert">{{ updateError }}</span>
-    </div>
+      <span v-if="updateError" class="toast-detail-error" role="alert">{{ updateError }}</span>
+    </ToastMessage>
     <div id="repeat-banner"></div>
     <input ref="projectInput" type="file" accept=".zip,.gpz,application/zip" hidden @change="loadProject">
     <input ref="bankInput" type="file" accept=".json,.zip,.gpz,application/json,application/zip" hidden @change="loadBank">
     <input ref="presetInput" type="file" accept=".zip,application/zip" hidden @change="loadPresetFile">
-    <div v-if="storageError" class="storage-error" role="alert">
-      {{ storageError }}
-      <button v-if="storageBlocked" type="button" @click="replaceInvalidProject">Replace saved project</button>
-    </div>
-    <div v-if="recordingError" class="storage-error" role="alert">
-      {{ recordingError }}
-      <button type="button" @click="recordingError = ''">Dismiss</button>
-    </div>
-    <div v-if="projectError" class="storage-error" role="alert">
-      {{ projectError }}
-      <button type="button" @click="projectError = ''">Dismiss</button>
-    </div>
-    <div v-if="presetNotice" class="storage-error" role="status">
-      {{ presetNotice }}
-      <button type="button" @click="presetNotice = ''">Dismiss</button>
-    </div>
+    <ToastMessage v-if="storageError" :message="storageError" kind="error">
+      <button v-if="storageBlocked" type="button" class="toast-action" @click="replaceInvalidProject">Replace saved project</button>
+    </ToastMessage>
+    <ToastMessage v-if="recordingError" :message="recordingError" kind="error" dismissible @dismiss="recordingError = ''" />
+    <ToastMessage v-if="projectError" :message="projectError" kind="error" dismissible @dismiss="projectError = ''" />
+    <ToastMessage v-if="presetNotice" :message="presetNotice" dismissible @dismiss="presetNotice = ''" />
 
-    <section class="banks" aria-label="Banks">
+    <section class="banks" aria-label="Banks" :style="{ '--bank-columns': Math.min(8, banks.length + (editing ? 1 : 0)) }">
       <button
         v-for="bank in banks"
         :key="bank.id"
@@ -726,6 +717,8 @@ onUnmounted(() => {
         <span class="bank-icon" aria-hidden="true">{{ bank.icon }}</span>
         <span class="bank-label">{{ bank.title }}</span>
       </button>
+      <button v-if="editing" type="button" class="bank bank-add" :disabled="busy"
+        aria-label="Add bank" title="Add bank" @click="addBankDialog = 'choices'">+</button>
     </section>
 
     <section class="workspace" :aria-label="`${selectedBank.title} workspace`">
@@ -737,6 +730,7 @@ onUnmounted(() => {
         :banks="banks"
         :bank-events="bankEvents"
         :layout="bank.layout"
+        :active="bank.id === selectedBankId"
         :editing="editing && bank.id === selectedBankId"
         :wiring="wiring && bank.id === selectedBankId"
         :volume-mode="tool === 'volume' && bank.id === selectedBankId"

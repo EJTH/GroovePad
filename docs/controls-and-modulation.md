@@ -27,7 +27,7 @@ Knob dragging uses at least 100 pixels for the full range, or one pixel per step
 
 ## Wiring controls
 
-Choose **Wire**, then drag from a source to a destination control, or select each in order. Each existing cable has a socket at both ends. Drag either socket to another control to reconnect that end, or select a socket and then a control; select **Remove selected wire** to disconnect it. Invalid drops leave the original connection in place. GroovePad filters the available parameters to compatible connections. When moving the destination, configure its mapping again. A connection can use:
+Choose **Wire**, then drag from a source to a destination control, or select each in order. Each existing cable has a socket at both ends. Drag either socket to another control to reconnect that end, or select a socket and then a control; select **Remove selected wire** in the notification to disconnect it. Select **Cancel** or dismiss the notification to cancel the selection without removing the wire. Invalid drops leave the original connection in place. GroovePad filters the available parameters to compatible connections. When moving the destination, configure its mapping again. A connection can use:
 
 - **Absolute mapping**: map the source range into a target range.
 - **Modulation**: apply a relative offset, with a configurable amount or range.

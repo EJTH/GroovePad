@@ -4,7 +4,9 @@
 
 A bank is a named, coloured workspace containing its own grid layout and controls. Select a bank by clicking its tab. Bank settings can change its title, icon, colour, row count, and column count.
 
-Long-press or right-click a bank tab to open its settings. Choose **Add Bank** from the menu to create a blank bank, add a personal or factory bank preset, or import a bank from a file. The menu can also remove the current bank. At least one bank is always retained.
+The bank selector uses the available width for its buttons, with up to eight per row at every screen size.
+
+Long-press or right-click a bank tab to open its settings. Choose **Add Bank** from the menu, or the **+** button beside the bank tabs in Edit mode, to create a blank bank, add a personal or factory bank preset, or import a bank from a file. The menu can also remove the current bank. At least one bank is always retained.
 
 ![Bank tabs and grid workspace](./images/bank-workspace.png)
 
@@ -17,11 +19,13 @@ Choose **Edit** in the toolbar. In edit mode:
 3. Drag or use the control's edit affordances to move or resize it.
 4. Duplicate or remove a control from its settings.
 
+Edit and Wire mode instructions appear as dismissible notifications at the bottom of the workspace. Grid errors and app-wide notices also appear there. Tap a dismissible notification anywhere to close it.
+
 The grid supports up to eight columns and ten rows. Resizing is constrained so existing controls remain inside the grid and do not overlap.
 
 ## SubGrids
 
-In edit mode, add **Sub Grid** to an empty cell and choose **Open SubGrid** in its settings. In play mode, use its separate **Open** button. Use the normal Edit and Wire toolbar buttons inside it, the grid settings icon in edit mode to resize it, and **Back** to return to its parent. SubGrids can contain other SubGrids.
+In edit mode, add **Sub Grid** to an empty cell and use its **Open** button or choose **Open SubGrid** in its settings. In play mode, use its separate **Open** button. Use the normal Edit and Wire toolbar buttons inside it, the grid settings icon in edit mode to resize it, and **Back** to return to its parent. SubGrids can contain other SubGrids.
 
 To put a control on the SubGrid's surface, open the SubGrid in edit mode, select the patch cable icon, select the control, and enable **Show on surface**. Return to the parent and leave Edit or Wire mode to play it. The separate Open button enters the grid without triggering its surfaced controls.
 

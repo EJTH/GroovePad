@@ -21,6 +21,7 @@ import { audioBoundaryKey, audioOutput, AudioRouteError, validateAudioRoutes } f
 import { oscillatorPitch } from '../audio/toneOscillator'
 import NumericSetting from './UI/NumericSetting.vue'
 import SettingsDialog from './UI/SettingsDialog.vue'
+import ToastMessage from './UI/ToastMessage.vue'
 import OutputSelector from './widgets/OutputSelector.vue'
 import ConnectionMapping from './ConnectionMapping.vue'
 import GridControlSettingsDialog from './GridControlSettingsDialog.vue'
@@ -50,6 +51,7 @@ import PresetFilters from './PresetFilters.vue'
 
 const props = defineProps<{
   layout: GridLayout
+  active: boolean
   rootLayout?: GridLayout
   editing: boolean
   wiring: boolean
@@ -615,6 +617,18 @@ const {
   removeWire: (connection) => removeWire(connection),
 })
 
+const wireHintDismissed = ref(false)
+watch([() => props.active, () => props.wiring, wireFirst, wireReplug], ([active, wiring, first, replug], [wasActive, wasWiring, previousFirst, previousReplug]) => {
+  if (active && wiring && (!wasActive || !wasWiring || (first && first !== previousFirst) || (replug && replug !== previousReplug))) {
+    wireHintDismissed.value = false
+  }
+})
+
+function dismissWireHint() {
+  wireHintDismissed.value = true
+  if (wireReplug.value && !wirePair.value) cancelReplug()
+}
+
 const {
   presetPickerOpen, factoryPresetsLoading, factoryPresetsError,
   presetSearch, presetCategory, presetSort, presetDirection, visibleSubgridPresets,
@@ -1027,14 +1041,19 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
 
 <template>
   <div class="grid-editor">
-    <p v-if="!openSubgrid && editing && !wiring" class="edit-hint">Tap + to add a control. Tap a control to edit it.</p>
-    <p v-if="!openSubgrid && wiring" class="edit-hint">{{ wireReplug ? 'Choose a control for the selected wire end, or remove the wire.' : wireFirst ? 'Choose a destination control.' : 'Drag from a source to a destination, or tap each in order. Drag a socket to reconnect a wire.' }}</p>
-    <div v-if="!openSubgrid && wiring && wireReplug && !wirePair" class="wire-selection">
-      <button type="button" @click="removeSelectedWire">Remove selected wire</button>
-      <button type="button" @click="cancelReplug">Cancel</button>
-    </div>
-    <p v-if="!openSubgrid && message && !selectedControl && !settingsOpen" class="grid-message" role="alert">{{ message }}</p>
-    <p v-if="displayedAudioError" class="grid-message" role="alert">{{ displayedAudioError }}</p>
+    <ToastMessage v-if="active && !openSubgrid && editing && !wiring" kind="hint" dismissible
+      message="Tap + to add a control. Tap a control to edit it." />
+    <ToastMessage v-if="active && !openSubgrid && wiring && !wireHintDismissed" kind="hint" dismissible
+      :message="wireReplug ? 'Choose a control for the selected wire end, or remove the wire.' : wireFirst ? 'Choose a destination control.' : 'Drag from a source to a destination, or tap each in order. Drag a socket to reconnect a wire.'"
+      @dismiss="dismissWireHint">
+      <template v-if="wireReplug && !wirePair">
+        <button type="button" class="toast-action" @click.stop="removeSelectedWire">Remove selected wire</button>
+        <button type="button" class="toast-action" @click.stop="cancelReplug">Cancel</button>
+      </template>
+    </ToastMessage>
+    <ToastMessage v-if="active && !openSubgrid && message && !selectedControl && !settingsOpen"
+      :message="message" kind="error" dismissible @dismiss="message = ''" />
+    <ToastMessage v-if="active && !ownerSettings && displayedAudioError" :message="displayedAudioError" kind="error" dismissible />
 
     <div v-show="!openSubgrid" class="grid-area">
       <div
@@ -1152,7 +1171,7 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
             v-if="editing"
             type="button"
             class="grid-item-main editing"
-            :class="{ 'has-color': 'color' in original.settings }"
+            :class="{ 'has-color': 'color' in original.settings, 'subgrid-edit': original.type === 'sub-grid' }"
             :style="'color' in original.settings ? { '--item-color': original.settings.color } : undefined"
             :aria-label="`Edit or move ${original.label}`"
             @pointerdown="startInteraction($event, original, 'move')"
@@ -1161,6 +1180,8 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
             @pointercancel="endInteraction($event, true)"
             @click="clickInteraction($event, original)"
           ><span :class="{ 'vertical-edit-label': original.orientation === 'vertical' }">{{ original.label }}</span></button>
+          <button v-if="editing && !wiring && original.type === 'sub-grid'" type="button" class="subgrid-open edit-subgrid-open"
+            :aria-label="`Open ${original.label}`" @pointerdown.stop @click.stop="enterSubgrid(original.id)">Open</button>
           <span v-if="!editing && selectorFlash?.targetId === item.id" :key="selectorFlash.sequence"
             class="selector-receiver-flash" aria-hidden="true"></span>
           <button
@@ -1218,6 +1239,7 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
     <template v-for="item in layout.items" :key="item.id">
       <GrooveGrid v-if="item.type === 'sub-grid' && audioGraph?.getInput(item.id) && audioGraph?.getOutput(item.id)"
         v-show="openSubgridId === item.id" :layout="item.settings.layout" :root-layout="rootLayout ?? layout" :bank-id="`${bankId}/${item.id}`"
+        :active="active && openSubgridId === item.id"
         :parent-audio-input="audioGraph.getInput(item.id)" :parent-audio-output="audioGraph.getOutput(item.id)"
         :parent-audio-ports="audioPortsForSubGrid(item)"
         :banks="banks" :bank-events="bankEvents" :transport-clock="clock" :bpm="bpm" :playing="playing"

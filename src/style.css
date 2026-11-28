@@ -102,10 +102,6 @@ button:focus-visible {
 .repeat-banner span { color: var(--muted); font-size: 12px; }
 .repeat-banner button { min-width: 46px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: inherit; cursor: pointer; }
 .repeat-banner button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-.update-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
-.update-banner button { padding: 5px 10px; border: 1px solid var(--accent); border-radius: 4px; background: var(--surface); color: var(--accent); cursor: pointer; }
-.update-banner button:disabled { opacity: .5; cursor: default; }
-.update-banner [role="alert"] { color: #f0b5a9; }
 .mode-indicator { animation: mode-blink 1.2s steps(2, start) infinite; }
 @keyframes mode-blink { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .mode-indicator { animation: none; } }
@@ -420,7 +416,7 @@ button:focus-visible {
   margin-top: 12px;
   container-type: inline-size;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--bank-columns), minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -443,6 +439,16 @@ button:focus-visible {
 .bank.selected {
   border-color: var(--bank-color);
   color: #fff;
+}
+
+.bank-add {
+  border-style: dashed;
+  font-size: 24px;
+}
+
+.bank-add:disabled {
+  opacity: .5;
+  cursor: default;
 }
 
 .bank-icon {
@@ -719,10 +725,78 @@ button:focus-visible {
   font-size: 13px;
 }
 
-.edit-hint {
-  margin: 0 0 8px;
-  color: var(--muted);
+.toast-region {
+  position: fixed;
+  z-index: 1001;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(560px, calc(100% - 24px));
+  max-height: 50vh;
+  overflow-y: auto;
+  transform: translateX(-50%);
+}
+
+.toast {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #d5d6d0;
+  border-radius: 6px;
+  background: #f8f8f5;
+  box-shadow: 0 3px 12px #0009;
+  color: #242522;
   font-size: 13px;
+  pointer-events: auto;
+}
+
+.toast > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toast--error {
+  border-color: #a55347;
+  color: #832f24;
+}
+
+.toast--dismissible {
+  cursor: pointer;
+}
+
+.toast-detail-error {
+  flex-basis: 100%;
+  color: #832f24;
+}
+
+.toast-action {
+  padding: 5px 10px;
+  border: 1px solid #477029;
+  border-radius: 4px;
+  background: #f8f8f5;
+  color: #31541a;
+  cursor: pointer;
+}
+
+.toast-action:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.toast-dismiss {
+  flex: none;
+  min-width: 32px;
+  min-height: 32px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 20px;
+  cursor: pointer;
 }
 
 .grid-area {
@@ -828,12 +902,6 @@ button:focus-visible {
   left: 30px;
   padding: 0 3px 0 5px;
   text-align: left;
-}
-
-.wire-selection {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 8px;
 }
 
 .wire-control {
@@ -952,6 +1020,18 @@ button:focus-visible {
 .grid-item-main.editing.has-color {
   border-color: var(--item-color);
   background: color-mix(in srgb, var(--item-color) 35%, #171816);
+}
+
+.grid-item-main.editing.subgrid-edit {
+  padding-top: 36px;
+}
+
+.subgrid-open.edit-subgrid-open {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  max-width: calc(100% - 8px);
+  color: #ecece8;
 }
 
 .grid-item-main.editing:active {
