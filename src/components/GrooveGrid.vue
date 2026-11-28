@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeMount, onBeforeUnmount, onMounted, onUnmounted, reactive, ref, shallowReactive, shallowRef, triggerRef, watch } from 'vue'
-import { createControl, nextLoopQuantize, MAX_GRID_COLUMNS, MAX_GRID_ROWS, type Connection, type GridItem, type GridLayout, type GridItemType, type HeldNote, type ParameterOutput, type RepeatDivision, type SubGridSettings } from '../grid'
+import { computed, inject, onBeforeMount, onBeforeUnmount, onMounted, onUnmounted, reactive, ref, shallowReactive, shallowRef, triggerRef, watch } from 'vue'
+import { createControl, isValidPlacement, nextLoopQuantize, MAX_GRID_COLUMNS, MAX_GRID_ROWS, type Connection, type GridItem, type GridLayout, type GridItemType, type HeldNote, type ParameterOutput, type RepeatDivision, type SubGridSettings } from '../grid'
 import { createsCycle, inputs, outputs, selectedSelectorWire, selectorConnectionsCompatible, selectorRoutingCompatible } from '../parameters'
 import { modulationOffset, normalizeSignal, numericSignal, selectorNumericValue, setConnectionMappingMode, signalSource, type BoundaryNumeric, type NumericSignal } from '../modulation'
 import { noteName } from '../music'
@@ -39,6 +39,8 @@ import { cloneClip } from '../loopRows'
 import { pasteSubGridLayout, type SubGridClipboard } from '../subGridClipboard'
 import SubGridConfigDialog from './SubGridConfigDialog.vue'
 import type { ADSREnvelope } from '../instruments/types'
+import { gridPresetKey, type GridPreset } from '../gridPresets'
+import { sampleAssetKey, samplesInBanks } from '../sampleAssets'
 
 interface BoundaryNote {
   id: string
@@ -94,6 +96,9 @@ const emit = defineEmits<{ closeSettings: []; output: [itemId: string, output: P
 
 const grid = ref<HTMLElement | null>(null)
 const message = ref('')
+const presetStore = inject(gridPresetKey, null)
+const sampleStore = inject(sampleAssetKey, null)
+const presetMessage = ref('')
 const audioError = ref('')
 const processorError = ref('')
 const nestedAudioErrors = reactive(new Map<string, string>())
@@ -726,11 +731,43 @@ function pasteSubGrid() {
   newControl.value = true
 }
 
+async function saveOpenSubgridPreset() {
+  const item = openSubgrid.value
+  if (!item || item.type !== 'sub-grid' || !presetStore) return
+  try {
+    await presetStore.saveSubgrid(item, `${bankId}/${item.id}`)
+    presetMessage.value = 'SubGrid saved to the preset library.'
+  } catch (error) {
+    presetMessage.value = `Could not save preset: ${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
+function addSubgridPreset(preset: GridPreset) {
+  const position = addPosition.value
+  if (!position || !presetStore) return
+  try {
+    const item = presetStore.insertSubgrid(preset, bankId, nextControlId(), position.x, position.y)
+    if (!isValidPlacement(props.layout, item)) {
+      message.value = 'There is not enough space for this SubGrid preset here.'
+      return
+    }
+    if (!audioItemsCompatible([...props.layout.items, item])) return
+    props.layout.items.push(item)
+    for (const asset of samplesInBanks(preset.project.banks)) sampleStore?.add(asset)
+    addPosition.value = null
+    selectedId.value = item.id
+    newControl.value = true
+  } catch (error) {
+    message.value = `Could not add preset: ${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
 function enterSubgrid(id: string) {
   if (!props.layout.items.some((item) => item.id === id && item.type === 'sub-grid')) return
   selectedId.value = null
   newControl.value = false
   message.value = ''
+  presetMessage.value = ''
   openSubgridId.value = id
 }
 
@@ -1692,6 +1729,7 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
     <div v-if="openSubgrid" class="subgrid-navigation">
       <button type="button" @click="leaveSubgrid">Back</button>
       <strong>{{ openSubgrid.label }}</strong>
+      <button v-if="editing && presetStore" type="button" @click="saveOpenSubgridPreset">Save preset</button>
       <button v-if="editing" type="button" class="subgrid-icon-button" aria-label="Configure inputs and outputs"
         title="Configure IO and control surface" :aria-pressed="subgridConfig" @click="subgridConfig = !subgridConfig">
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1703,6 +1741,7 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 12h16M12 4v16" /></svg>
       </button>
     </div>
+    <p v-if="openSubgrid && presetMessage" role="status">{{ presetMessage }}</p>
     <template v-for="item in layout.items" :key="item.id">
       <GrooveGrid v-if="item.type === 'sub-grid' && audioGraph?.getInput(item.id) && audioGraph?.getOutput(item.id)"
         v-show="openSubgridId === item.id" :layout="item.settings.layout" :root-layout="rootLayout ?? layout" :bank-id="`${bankId}/${item.id}`"
@@ -1757,6 +1796,10 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
       <div class="control-picker">
         <button v-if="subGridClipboard" type="button" class="control-picker-button" @click="pasteSubGrid">
           <span><strong>Paste SubGrid</strong><small>{{ subGridClipboard.title }}</small></span>
+        </button>
+        <button v-for="preset in presetStore?.presets.value.filter((entry) => entry.kind === 'subgrid') ?? []"
+          :key="preset.id" type="button" class="control-picker-button" @click="addSubgridPreset(preset)">
+          <span><strong>SubGrid preset</strong><small>{{ preset.name }}</small></span>
         </button>
         <button v-for="control in controlTypes" :key="control.type" type="button" class="control-picker-button"
           @click="chooseControlType(control.type)">

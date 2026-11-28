@@ -12,7 +12,7 @@ import { gridScopes, MAX_GRID_COLUMNS, MAX_GRID_ROWS, type GridLayout, type Tool
 import { loadDefaultProject } from './defaultProject'
 import { DEFAULT_INFO_SCROLL_SPEED, isSavedProject, migrateSavedProject, type Bank } from './project'
 import { loadProjectFromFile, saveProjectToFile } from './saveManager'
-import { loadStoredProject, saveStoredProject } from './projectStorage'
+import { loadGridPresets, loadStoredProject, saveGridPresets, saveStoredProject } from './projectStorage'
 import { replaceSampleInBanks, sampleAssetKey, samplesInBanks, type SampleAsset } from './sampleAssets'
 import { BankEventBus } from './sequencedLoop'
 import { keepScreenAwake } from './screenWakeLock'
@@ -23,6 +23,7 @@ import { isBeta } from './appChannel'
 import { registerSW } from 'virtual:pwa-register'
 import { cloneLayout, copyBankAsSubGrid, type SubGridClipboard } from './subGridClipboard'
 import { controlUpdateTimingKey, createControlUpdateTiming, DEFAULT_CONTROL_UPDATE_INTERVAL, type ControlUpdateInterval } from './controlUpdate'
+import { createBankPreset, createSubgridPreset, exportGridPreset, gridPresetKey, importGridPreset, insertSubgridPreset, type GridPreset } from './gridPresets'
 
 function createLayout(): GridLayout {
   return { columns: 4, rows: 4, items: [], connections: [] }
@@ -186,6 +187,7 @@ async function toggleFullScreen() {
 let stopKeepingScreenAwake: (() => void) | undefined
 onMounted(() => {
   void initializeStorage()
+  void initializePresets()
   window.addEventListener('pagehide', saveLocalProject)
   document.addEventListener('fullscreenchange', syncFullScreen)
   syncFullScreen()
@@ -277,6 +279,120 @@ const subGridClipboard = ref<SubGridClipboard | null>(null)
 const bankCopyMessage = ref('')
 const removeBankOpen = ref(false)
 const importedBanks = ref<Bank[] | null>(null)
+const presetInput = ref<HTMLInputElement | null>(null)
+const presetsOpen = ref(false)
+const presets = ref<GridPreset[]>([])
+const presetsReady = ref(false)
+const presetError = ref('')
+const presetBusy = ref(false)
+const factoryFiles = import.meta.glob('../presets/*.zip', { query: '?url', import: 'default' }) as Record<string, () => Promise<string>>
+const factoryPresets = Object.entries(factoryFiles).map(([path, load]) => ({
+  name: path.split('/').pop()!.replace(/\.zip$/i, ''),
+  load,
+}))
+let presetQueue = Promise.resolve()
+
+async function initializePresets() {
+  try {
+    presets.value = await loadGridPresets()
+    presetsReady.value = true
+  } catch (error) {
+    presetError.value = `Preset library could not be loaded: ${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
+async function updatePresets(update: (current: GridPreset[]) => GridPreset[]) {
+  if (!presetsReady.value) throw new Error('The preset library is not available.')
+  const operation = presetQueue.then(async () => {
+    const next = update(presets.value)
+    await saveGridPresets(next)
+    presets.value = next
+  })
+  presetQueue = operation.catch(() => {})
+  await operation
+}
+
+provide(gridPresetKey, {
+  presets,
+  async saveSubgrid(item, scope) {
+    const preset = createSubgridPreset(item, scope)
+    await updatePresets((current) => [...current, preset])
+  },
+  insertSubgrid: insertSubgridPreset,
+})
+
+async function saveBankPreset() {
+  if (!bankSettings.value) return
+  try {
+    const preset = createBankPreset(bankSettings.value)
+    await updatePresets((current) => [...current, preset])
+    bankCopyMessage.value = 'Bank saved to the preset library.'
+  } catch (error) {
+    bankCopyMessage.value = `Could not save preset: ${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
+async function addPresetFile(blob: Blob) {
+  const preset = await importGridPreset(blob)
+  await updatePresets((current) => [...current, preset])
+}
+
+async function loadPresetFile(event: Event) {
+  const input = event.target
+  if (!(input instanceof HTMLInputElement)) return
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  presetBusy.value = true
+  presetError.value = ''
+  try {
+    await addPresetFile(file)
+  } catch (error) {
+    presetError.value = `Preset could not be imported: ${error instanceof Error ? error.message : String(error)}`
+  } finally {
+    presetBusy.value = false
+  }
+}
+
+async function loadFactoryPreset(load: () => Promise<string>) {
+  presetBusy.value = true
+  presetError.value = ''
+  try {
+    const response = await fetch(await load())
+    if (!response.ok) throw new Error(`Download failed (${response.status}).`)
+    await addPresetFile(await response.blob())
+  } catch (error) {
+    presetError.value = `Factory preset could not be loaded: ${error instanceof Error ? error.message : String(error)}`
+  } finally {
+    presetBusy.value = false
+  }
+}
+
+async function downloadPreset(preset: GridPreset) {
+  presetBusy.value = true
+  presetError.value = ''
+  try {
+    const url = URL.createObjectURL(await exportGridPreset(preset))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${preset.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'preset'}.zip`
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000)
+  } catch (error) {
+    presetError.value = `Preset could not be exported: ${error instanceof Error ? error.message : String(error)}`
+  } finally {
+    presetBusy.value = false
+  }
+}
+
+async function deletePreset(preset: GridPreset) {
+  if (!window.confirm(`Delete preset "${preset.name}" from this browser?`)) return
+  try {
+    await updatePresets((current) => current.filter((entry) => entry.id !== preset.id))
+  } catch (error) {
+    presetError.value = `Preset could not be deleted: ${error instanceof Error ? error.message : String(error)}`
+  }
+}
 const workspaceRevision = ref(0)
 let longPressTimer: number | undefined
 let longPressPosition: { x: number; y: number } | undefined
@@ -629,6 +745,7 @@ onUnmounted(() => {
             <button type="button" :disabled="banks.length <= 1" @click="removeBankOpen = true; menuOpen = false">Remove current bank</button>
             <button type="button" @click="editBank(selectedBank); menuOpen = false">Bank settings</button>
             <button type="button" @click="gridSettingsOpen = true; menuOpen = false">Grid settings</button>
+            <button type="button" @click="presetsOpen = true; menuOpen = false">Preset library</button>
             <p>Help</p>
             <a href="https://github.com/EJTH/GroovePad/blob/main/docs/README.md" target="_blank" rel="noopener noreferrer" @click="menuOpen = false">User Manual</a>
             <button type="button" @click="aboutOpen = true; menuOpen = false">About</button>
@@ -646,6 +763,7 @@ onUnmounted(() => {
     <div id="repeat-banner"></div>
     <input ref="projectInput" type="file" accept=".zip,.gpz,application/zip" hidden @change="loadProject">
     <input ref="bankInput" type="file" accept=".json,.zip,.gpz,application/json,application/zip" hidden @change="loadBank">
+    <input ref="presetInput" type="file" accept=".zip,application/zip" hidden @change="loadPresetFile">
     <div v-if="storageError" class="storage-error" role="alert">
       {{ storageError }}
       <button v-if="storageBlocked" type="button" @click="replaceInvalidProject">Replace saved project</button>
@@ -715,9 +833,32 @@ onUnmounted(() => {
         <label>Color <input v-model="bankSettings.color" type="color"></label>
         <NumericSetting v-model="bankSettings.layout.columns" label="Columns" :min="Math.max(1, ...bankSettings.layout.items.map((item) => item.x + item.width))" :max="MAX_GRID_COLUMNS" integer />
         <NumericSetting v-model="bankSettings.layout.rows" label="Rows" :min="Math.max(1, ...bankSettings.layout.items.map((item) => item.y + item.height))" :max="MAX_GRID_ROWS" integer />
-        <div class="settings-actions"><button type="button" @click="copyBank">Copy as SubGrid</button></div>
+        <div class="settings-actions"><button type="button" @click="copyBank">Copy as SubGrid</button>
+          <button type="button" :disabled="!presetsReady" @click="saveBankPreset">Save bank preset</button></div>
         <p v-if="bankCopyMessage" role="status">{{ bankCopyMessage }}</p>
       </form>
+    </SettingsDialog>
+    <SettingsDialog v-if="presetsOpen" title="Preset library" @close="presetsOpen = false">
+      <p>Personal presets are stored in this browser and are available across projects.</p>
+      <p v-if="presetError" role="alert">{{ presetError }}</p>
+      <button type="button" :disabled="!presetsReady || presetBusy" @click="presetInput?.click()">Import preset ZIP</button>
+      <h3>Personal presets</h3>
+      <p v-if="!presets.length">No personal presets yet.</p>
+      <div v-for="preset in presets" :key="preset.id">
+        <strong>{{ preset.name }}</strong> ({{ preset.kind === 'bank' ? 'Bank' : 'SubGrid' }})
+        <div class="settings-actions">
+          <button v-if="preset.kind === 'bank'" type="button" @click="addImportedBank(preset.project.banks[0]!); presetsOpen = false">Add bank</button>
+          <span v-else>Choose this preset from Add control in edit mode.</span>
+          <button type="button" :disabled="presetBusy" @click="downloadPreset(preset)">Export ZIP</button>
+          <button type="button" :disabled="presetBusy" @click="deletePreset(preset)">Delete</button>
+        </div>
+      </div>
+      <h3>Factory presets</h3>
+      <p v-if="!factoryPresets.length">No factory presets are available.</p>
+      <div v-for="preset in factoryPresets" :key="preset.name" class="settings-actions">
+        <span>{{ preset.name }}</span>
+        <button type="button" :disabled="!presetsReady || presetBusy" @click="loadFactoryPreset(preset.load)">Add to library</button>
+      </div>
     </SettingsDialog>
     <SettingsDialog v-if="removeBankOpen" title="Remove bank" @close="removeBankOpen = false">
       <p>Remove {{ selectedBank.title }} and its controls?</p>

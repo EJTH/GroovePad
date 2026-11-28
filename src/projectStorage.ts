@@ -6,6 +6,7 @@ import { samplesInBanks } from './sampleAssets'
 import { isBeta } from './appChannel'
 import type { PresetCollection } from './presets'
 import { migrateLoopQuantization } from './grid'
+import { isGridPreset, type GridPreset } from './gridPresets'
 
 interface StoredProject {
   project: unknown
@@ -148,6 +149,47 @@ export async function savePresetCollection(collection: PresetCollection): Promis
       transaction.oncomplete = () => resolve()
       transaction.onabort = () => reject(transaction.error ?? new Error('Could not save the preset collection.'))
       transaction.onerror = () => reject(transaction.error ?? new Error('Could not save the preset collection.'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
+export async function loadGridPresets(): Promise<GridPreset[]> {
+  const db = await openDatabase()
+  try {
+    const value = await new Promise<unknown>((resolve, reject) => {
+      const request = db.transaction('preset-collections').objectStore('preset-collections').get('grid-presets-v1')
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error ?? new Error('Could not read grid presets.'))
+    })
+    if (value === undefined) return []
+    if (!Array.isArray(value)) throw new Error('Stored grid presets are invalid.')
+    for (const preset of value) {
+      if (preset && typeof preset === 'object' && 'project' in preset) migrateSavedProject(preset.project)
+    }
+    if (!value.every(isGridPreset) || new Set(value.map((preset) => preset.id)).size !== value.length) {
+      throw new Error('Stored grid presets are invalid.')
+    }
+    return value
+  } finally {
+    db.close()
+  }
+}
+
+export async function saveGridPresets(presets: GridPreset[]): Promise<void> {
+  if (!presets.every(isGridPreset) || new Set(presets.map((preset) => preset.id)).size !== presets.length) {
+    throw new Error('Grid presets are invalid.')
+  }
+  const snapshot = JSON.parse(JSON.stringify(presets)) as GridPreset[]
+  const db = await openDatabase()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction('preset-collections', 'readwrite')
+      transaction.objectStore('preset-collections').put(snapshot, 'grid-presets-v1')
+      transaction.oncomplete = () => resolve()
+      transaction.onabort = () => reject(transaction.error ?? new Error('Could not save grid presets.'))
+      transaction.onerror = () => reject(transaction.error ?? new Error('Could not save grid presets.'))
     })
   } finally {
     db.close()

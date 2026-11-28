@@ -5,7 +5,7 @@ import { BlobReader, BlobWriter, TextReader, TextWriter, ZipReader, ZipWriter } 
 import { isSavedProject, migrateSavedProject, type SavedProject } from './project'
 import { samplesInBanks, type SampleAsset } from './sampleAssets'
 
-export async function saveProjectToFile(project: SavedProject): Promise<Blob> {
+export async function saveProjectToFile(project: SavedProject, presetKind?: 'bank' | 'subgrid'): Promise<Blob> {
   if (!isSavedProject(project)) throw new Error('Project is invalid.')
   const assets = [...(project.assets ?? [])]
   for (const asset of samplesInBanks(project.banks)) {
@@ -55,7 +55,7 @@ export async function saveProjectToFile(project: SavedProject): Promise<Blob> {
   const manifest = JSON.stringify({
     version: project.version, bpm: project.bpm, infoText: project.infoText, infoScrollSpeed: project.infoScrollSpeed,
     recordingFormat: project.recordingFormat, controlUpdateInterval: project.controlUpdateInterval,
-    selectedBankId: project.selectedBankId, bankFiles,
+    selectedBankId: project.selectedBankId, bankFiles, ...(presetKind ? { presetKind } : {}),
     assets: files.map(({ asset, path }) => ({
       name: asset.name, path, type: asset.source.slice(5, asset.source.indexOf(';base64,')),
     })),

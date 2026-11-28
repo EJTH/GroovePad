@@ -52,5 +52,13 @@ For filter, gain, delay and reverb, choose **Bypass effect** under **Tap action*
 
 Banks can be imported from JSON, ZIP, or GPZ files. A project archive may contain multiple banks, in which case GroovePad asks which bank to import. A bank with loop or automation references to other banks must be imported as part of the complete project so those references are preserved.
 
+## Presets
+
+Save a bank from its bank settings, or open a SubGrid in edit mode and choose **Save preset**. Presets include nested grids, wiring, exposed ports, and referenced samples; loops are disarmed. A preset cannot contain loop references outside the saved grid.
+
+Open **Preset library** from the menu to add a saved bank, export or import a preset ZIP, delete a personal preset, or add a factory preset to the library. Personal presets are stored in this browser independently of projects. To insert a SubGrid preset, select an empty cell in edit mode and choose it under **Add control**. It needs enough free space for its saved size.
+
+Factory presets are ZIP files supplied in the repository's `presets` directory at build time; adding one to your library may require an internet connection.
+
 [← Previous: Transport and project management](./transport-and-projects.md) · [Next: Controls and modulation →](./controls-and-modulation.md)
 
