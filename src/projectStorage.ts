@@ -5,6 +5,7 @@ import { isSavedProject, migrateSavedProject, type SavedProject } from './projec
 import { samplesInBanks } from './sampleAssets'
 import { isBeta } from './appChannel'
 import type { PresetCollection } from './presets'
+import { migrateLoopQuantization } from './grid'
 
 interface StoredProject {
   project: unknown
@@ -125,6 +126,9 @@ export async function loadPresetCollection(): Promise<PresetCollection> {
     if (!value || typeof value !== 'object' || !('schemaVersion' in value) ||
       value.schemaVersion !== 1 || !('presets' in value) || !Array.isArray(value.presets)) {
       throw new Error('Stored preset collection is invalid or unsupported.')
+    }
+    for (const preset of value.presets) {
+      if (preset && typeof preset === 'object' && 'layout' in preset) migrateLoopQuantization(preset.layout)
     }
     return value as unknown as PresetCollection
   } finally {

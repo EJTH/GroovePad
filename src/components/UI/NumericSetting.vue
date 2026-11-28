@@ -17,14 +17,14 @@ const frozenRange = ref<{ min: number; max: number; step: number } | null>(null)
 const settingGesture = inject(settingGestureKey, undefined)
 let gesturing = false
 
-function startGesture(event: PointerEvent) {
-  if (event.button !== 0 || gesturing) return
-  frozenRange.value = range.value
-  gesturing = true
-  settingGesture?.(true)
-}
-
-function endGesture() {
+function setGesture(active: boolean) {
+  if (active) {
+    if (gesturing) return
+    frozenRange.value = range.value
+    gesturing = true
+    settingGesture?.(true)
+    return
+  }
   frozenRange.value = null
   if (!gesturing) return
   gesturing = false
@@ -78,14 +78,8 @@ function updateKnob(output: ParameterOutput) {
 
 <template>
   <div class="numeric-setting">
-    <div
-      class="numeric-knob"
-      @pointerdown.capture="startGesture"
-      @pointerup="endGesture"
-      @pointercancel="endGesture"
-      @lostpointercapture="endGesture"
-    >
-      <Knob :label="`${label} adjustment`" :settings="settings" @output="updateKnob" />
+    <div class="numeric-knob">
+      <Knob :label="`${label} adjustment`" :settings="settings" @output="updateKnob" @activity="setGesture" />
     </div>
     <label>
       {{ label }}

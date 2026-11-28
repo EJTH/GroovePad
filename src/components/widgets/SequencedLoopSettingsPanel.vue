@@ -84,7 +84,7 @@ const instruments = computed(() => sources.value.filter((source) => source.instr
       <NumericSetting v-model="draft.settings.clipIndex" label="Clip index" :min="0" :max="MAX_LOOP_CLIP_INDEX" integer />
     </div>
     <label v-if="!editorOnly">Record quantize <select v-model="draft.settings.quantize">
-      <option value="off">Off</option><option value="1/4">1/4</option><option value="1/8">1/8</option>
+      <option value="1/4">1/4</option><option value="1/8">1/8</option>
       <option value="1/16">1/16</option><option value="1/32">1/32</option>
     </select></label>
     <SequenceEditor v-if="validIndex" v-model="notes" v-model:automation="automation"

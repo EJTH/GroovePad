@@ -100,8 +100,8 @@ function widgetButtonCount(settings: SequencedLoopSettings) {
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v14H3zM7 3v14M3 8h14M3 13h14" /></svg>
     </button>
     <button v-if="loopWidgetButtonVisible(item.settings, 'quantize')" type="button" class="loop-action loop-quantize"
-      :aria-label="`Record quantization ${item.settings.quantize === 'off' ? 'off' : item.settings.quantize}; change quantization`"
-      title="Change record quantization" @click="emit('quantize')">Q {{ item.settings.quantize === 'off' ? 'OFF' : item.settings.quantize }}</button>
+      :aria-label="`Record quantization ${item.settings.quantize}; change quantization`"
+      title="Change record quantization" @click="emit('quantize')">Q {{ item.settings.quantize }}</button>
   </div>
 </div>
 </template>

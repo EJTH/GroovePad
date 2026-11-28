@@ -1,7 +1,7 @@
 // Copyright (C) 2026 DON:E (Elias Toft Hansen)
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { copyGridLayout, type GridLayout } from './grid'
+import { copyGridLayout, migrateLoopQuantization, type GridLayout } from './grid'
 import { migrateLegacyLfos } from './lfo'
 
 export interface SubGridPreset {
@@ -82,6 +82,7 @@ export function importPresetCollection(value: string | unknown): SubGridPreset[]
       throw new Error('A preset in the collection is invalid or unsupported.')
     }
     migrateLegacyLfos(preset.layout)
+    migrateLoopQuantization(preset.layout)
     return preset as unknown as SubGridPreset
   })
 }

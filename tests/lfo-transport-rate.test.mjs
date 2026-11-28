@@ -9,9 +9,12 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 async function createLfo(overrides = {}) {
   const source = await readFile(new URL('../src/components/widgets/LFO.vue', import.meta.url), 'utf8')
   const lfoSource = await readFile(new URL('../src/lfo.ts', import.meta.url), 'utf8')
+  const timingSource = await readFile(new URL('../src/controlUpdate.ts', import.meta.url), 'utf8')
   const compile = (text) => ts.transpileModule(text, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
   const lfoModule = { exports: {} }
   vm.runInNewContext(compile(lfoSource), { module: lfoModule, exports: lfoModule.exports })
+  const timingModule = { exports: {} }
+  vm.runInNewContext(compile(timingSource), { module: timingModule, exports: timingModule.exports })
 
   let mounted
   let frame
@@ -19,7 +22,8 @@ async function createLfo(overrides = {}) {
   const module = { exports: {} }
   const script = compileScript(parse(source).descriptor, { id: 'lfo' }).content
   vm.runInNewContext(compile(script), { module, exports: module.exports,
-    require: (path) => path === 'vue' ? vueMock : path === '../../lfo' ? lfoModule.exports : { default: {} },
+    require: (path) => path === 'vue' ? vueMock : path === '../../lfo' ? lfoModule.exports
+      : path === '../../controlUpdate' ? timingModule.exports : { default: {} },
     requestAnimationFrame: (callback) => { frame = callback; return 1 },
     cancelAnimationFrame: () => {},
   })

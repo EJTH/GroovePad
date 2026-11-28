@@ -11,7 +11,7 @@ const path = ref<SVGPathElement | null>(null)
 let phase = props.phase ?? 0
 const initialTransform = `translate(${-phase * 100} 0)`
 const snapshot = shallowRef({ settings: { ...props.settings }, phase })
-const { request, visible } = useVisualRefresh(element, 12, () => {
+const { request, visible } = useVisualRefresh(element, 30, () => {
   path.value?.setAttribute('transform', `translate(${-phase * 100} 0)`)
   snapshot.value.phase = phase
   const { waveform, depth, offset, color } = props.settings

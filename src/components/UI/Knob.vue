@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { KnobSettings, ParameterOutput } from '../../grid'
+import { controlUpdateTimingKey, createControlUpdateQueue } from '../../controlUpdate'
 
 const props = defineProps<{ label: string; settings: KnobSettings; emitInitial?: boolean; rotated?: boolean }>()
 const emit = defineEmits<{ output: [output: ParameterOutput]; activity: [active: boolean] }>()
+const timing = inject(controlUpdateTimingKey, undefined)
 const dragPixelsPerStep = 1
 const pointerId = ref<number | null>(null)
 let lastY = 0
@@ -15,6 +17,12 @@ const indicator = ref<HTMLElement | null>(null)
 const valueLabel = ref<HTMLElement | null>(null)
 let shownValue = props.settings.value
 let sampled = false
+let active = false
+let ending = false
+const queue = createControlUpdateQueue<ParameterOutput>(timing, (output) => {
+  emit('output', output)
+  if (ending) finishActivity()
+})
 function rotation(value: number, min: number, max: number) {
   return max === min ? 0 : (value - min) / (max - min) * 270 - 135
 }
@@ -49,12 +57,28 @@ defineExpose({ setDisplayValue })
 watch([() => props.settings.value, () => props.settings.min, () => props.settings.max, () => props.settings.unit],
   () => updateDisplay(), { flush: 'post' })
 
-function currentValue() { return sampled ? shownValue : props.settings.value }
+function currentValue() { return queue.pending?.value ?? (sampled ? shownValue : props.settings.value) }
+
+function finishActivity() {
+  if (!active) return
+  active = false
+  ending = false
+  emit('activity', false)
+}
+
+function queueValue(output: ParameterOutput) {
+  const pending = queue.pending
+  if (pending) {
+    queue.push({ ...output, delta: (pending.delta ?? 0) + (output.delta ?? 0),
+      ...(pending.pointer || output.pointer ? { pointer: true } : {}) })
+  } else queue.push(output)
+}
+
 function setValue(value: number, previous = currentValue(), pointer = false): number {
   const { min, max, step } = props.settings
   const snapped = min + Math.round((value - min) / step) * step
   const next = Number(Math.max(min, Math.min(max, snapped)).toPrecision(12))
-  if (next !== previous) emit('output', { parameter: 'value', value: next, delta: next - previous, user: true, ...(pointer ? { pointer: true } : {}) })
+  if (next !== previous) queueValue({ parameter: 'value', value: next, delta: next - previous, user: true, ...(pointer ? { pointer: true } : {}) })
   return next
 }
 
@@ -65,7 +89,8 @@ function start(event: PointerEvent) {
   event.preventDefault()
   target.setPointerCapture(event.pointerId)
   pointerId.value = event.pointerId
-  emit('activity', true)
+  ending = false
+  if (!active) { active = true; emit('activity', true) }
   lastX = event.clientX
   lastY = event.clientY
   dragValue = currentValue()
@@ -92,7 +117,10 @@ function wheel(event: WheelEvent) {
 }
 
 function end(event: PointerEvent) {
-  if (pointerId.value === event.pointerId) { pointerId.value = null; emit('activity', false) }
+  if (pointerId.value !== event.pointerId) return
+  pointerId.value = null
+  if (queue.pending) ending = true
+  else finishActivity()
 }
 
 function keyDown(event: KeyboardEvent) {
@@ -106,6 +134,10 @@ function keyDown(event: KeyboardEvent) {
 onMounted(() => {
   updateDisplay()
   if (props.emitInitial) emit('output', { parameter: 'value', value: props.settings.value })
+})
+onBeforeUnmount(() => {
+  queue.flush()
+  finishActivity()
 })
 </script>
 

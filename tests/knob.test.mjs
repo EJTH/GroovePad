@@ -10,10 +10,14 @@ test('knob drag uses at least 100 pixels for its range, or more when steps requi
   const source = await readFile(new URL('../src/components/UI/Knob.vue', import.meta.url), 'utf8')
   const script = compileScript(parse(source).descriptor, { id: 'knob' }).content
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
+  const timingSource = await readFile(new URL('../src/controlUpdate.ts', import.meta.url), 'utf8')
+  const timingModule = { exports: {} }
+  vm.runInNewContext(ts.transpileModule(timingSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+    { module: timingModule, exports: timingModule.exports })
   const componentModule = { exports: {} }
   class Element { setPointerCapture() {} }
   vm.runInNewContext(code, { module: componentModule, exports: componentModule.exports, HTMLElement: Element,
-    require: (path) => path === 'vue' ? { ...vue, onMounted() {} } : {} })
+    require: (path) => path === 'vue' ? { ...vue, inject: () => undefined, onMounted() {}, onBeforeUnmount() {} } : timingModule.exports })
 
   function drag(min, max, step, positions) {
     const outputs = []

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { LfoSettings, ParameterOutput } from '../../grid'
 import { lfoLevel, lfoWaveValue } from '../../lfo'
 import type { TransportClock } from '../../sequencedLoop'
+import { controlUpdateStep, controlUpdateTimingKey, DEFAULT_CONTROL_UPDATE_INTERVAL } from '../../controlUpdate'
 import LFOWaveform from './LFOWaveform.vue'
 
 const props = defineProps<{ label: string; settings: LfoSettings; bpm: number; sourceId?: string;
@@ -10,6 +11,7 @@ const props = defineProps<{ label: string; settings: LfoSettings; bpm: number; s
   sampleLfo?: (id: string, settings: LfoSettings) => { value: number; phase: number } | undefined;
   publishValue?: (value: number, audioAvailable: boolean) => void }>()
 const emit = defineEmits<{ output: [output: ParameterOutput] }>()
+const timing = inject(controlUpdateTimingKey, undefined)
 let value = 0
 let phase = 0
 const waveform = ref<InstanceType<typeof LFOWaveform> | null>(null)
@@ -18,6 +20,7 @@ let previous: number | undefined
 let lastPublished: number | undefined
 let lastStep: number | undefined
 let lastPlaying: boolean | undefined
+let lastInterval = DEFAULT_CONTROL_UPDATE_INTERVAL
 let localBeat = 0
 
 function tick(time: number) {
@@ -25,19 +28,21 @@ function tick(time: number) {
     const elapsed = Math.max(0, time - previous)
     const frequency = props.settings.rateMode === 'sync' ? props.settings.rate * props.bpm / 60 : props.settings.rate
     phase = (phase + Math.min(elapsed / 1000, 0.1) * frequency) % 1
-    localBeat += elapsed * props.bpm / 60000
     const clock = props.transportClock
     const playing = !!props.playing && !!clock
-    if (playing && clock) localBeat = clock.position()
-    const step = Math.floor(localBeat * 8)
-    if (lastStep === step && lastPlaying === playing) {
-      waveform.value?.setPhase(phase)
+    if (timing) localBeat = timing.position(time)
+    else if (playing && clock) localBeat = clock.position()
+    else localBeat += elapsed * props.bpm / 60000
+    const interval = timing?.interval.value ?? DEFAULT_CONTROL_UPDATE_INTERVAL
+    const step = controlUpdateStep(localBeat, interval)
+    if (lastStep === step && lastPlaying === playing && lastInterval === interval) {
       previous = time
       frame = requestAnimationFrame(tick)
       return
     }
     lastStep = step
     lastPlaying = playing
+    lastInterval = interval
     const sample = props.sourceId ? props.sampleLfo?.(props.sourceId, props.settings) : undefined
     if (sample) phase = sample.phase
     waveform.value?.setPhase(phase)

@@ -34,6 +34,7 @@ test('LFO preview animation follows draft rate and tempo', async () => {
   const server = await createServer({ configFile: false, server: { middlewareMode: true }, logLevel: 'silent' })
   try {
     const lfo = await server.ssrLoadModule('/src/lfo.ts')
+    const controlUpdate = await server.ssrLoadModule('/src/controlUpdate.ts')
     const pointerTap = await server.ssrLoadModule('/src/pointerTap.ts')
     const source = await readFile(new URL('../src/components/widgets/LFO.vue', import.meta.url), 'utf8')
     const script = compileScript(parse(source).descriptor, { id: 'lfo' }).content
@@ -45,7 +46,8 @@ test('LFO preview animation follows draft rate and tempo', async () => {
     const vueMock = { ...vue, onMounted: (callback) => { mounted = callback }, onBeforeUnmount: (callback) => { unmounted = callback } }
     const module = { exports: {} }
     vm.runInNewContext(outputText, { module, exports: module.exports,
-      require: (path) => path === 'vue' ? vueMock : path === '../../lfo' ? lfo : path === '../../pointerTap' ? pointerTap : { default: {} },
+      require: (path) => path === 'vue' ? vueMock : path === '../../lfo' ? lfo
+        : path === '../../controlUpdate' ? controlUpdate : path === '../../pointerTap' ? pointerTap : { default: {} },
       requestAnimationFrame: (callback) => { frame = callback; return 42 },
       cancelAnimationFrame: (id) => { cancelled = id },
     })

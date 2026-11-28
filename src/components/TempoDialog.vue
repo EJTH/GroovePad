@@ -3,9 +3,10 @@ import { ref } from 'vue'
 import { MAX_INFO_SCROLL_SPEED, MIN_INFO_SCROLL_SPEED } from '../project'
 import { RECORDING_FORMATS, type RecordingFormat } from '../audio/sessionRecording'
 import SettingsDialog from './UI/SettingsDialog.vue'
+import { CONTROL_UPDATE_INTERVALS, type ControlUpdateInterval } from '../controlUpdate'
 
-const props = defineProps<{ bpm: number; infoText: string; infoScrollSpeed: number; recordingFormat: RecordingFormat; supportedFormats: RecordingFormat[] }>()
-const emit = defineEmits<{ close: []; 'update:bpm': [value: number]; 'update:infoText': [value: string]; 'update:infoScrollSpeed': [value: number]; 'update:recordingFormat': [value: RecordingFormat] }>()
+const props = defineProps<{ bpm: number; controlUpdateInterval: ControlUpdateInterval; infoText: string; infoScrollSpeed: number; recordingFormat: RecordingFormat; supportedFormats: RecordingFormat[] }>()
+const emit = defineEmits<{ close: []; 'update:bpm': [value: number]; 'update:controlUpdateInterval': [value: ControlUpdateInterval]; 'update:infoText': [value: string]; 'update:infoScrollSpeed': [value: number]; 'update:recordingFormat': [value: RecordingFormat] }>()
 const error = ref('')
 let taps: number[] = []
 
@@ -55,6 +56,11 @@ function updateRecordingFormat(event: Event) {
   const format = props.supportedFormats.find((item) => item === value)
   if (format) emit('update:recordingFormat', format)
 }
+function updateControlInterval(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  const interval = CONTROL_UPDATE_INTERVALS.find((item) => item === value)
+  if (interval) emit('update:controlUpdateInterval', interval)
+}
 </script>
 
 <template>
@@ -62,6 +68,11 @@ function updateRecordingFormat(event: Event) {
     <form class="settings-form bank-form" @submit.prevent="close">
       <label>Tempo (BPM) <input :value="bpm" type="number" min="1" max="300" step="any" required @input="updateNumber($event, 'bpm')" @blur="updateNumber($event, 'bpm', true)"></label>
       <div class="settings-actions"><button type="button" @click="tapTempo">Tap</button></div>
+      <label>Control update interval
+        <select :value="controlUpdateInterval" @change="updateControlInterval">
+          <option v-for="interval in CONTROL_UPDATE_INTERVALS" :key="interval" :value="interval">{{ interval }} note</option>
+        </select>
+      </label>
       <label>Info text <input :value="infoText" type="text" @input="emit('update:infoText', ($event.target as HTMLInputElement).value)"></label>
       <label>Info scroll speed (pixels per second)
         <input :value="infoScrollSpeed" type="number" :min="MIN_INFO_SCROLL_SPEED" :max="MAX_INFO_SCROLL_SPEED" step="any" required @input="updateNumber($event, 'speed')" @blur="updateNumber($event, 'speed', true)">

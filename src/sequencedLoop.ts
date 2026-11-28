@@ -538,8 +538,8 @@ export class SequencedLoopEngine {
   private finish(loop: Loop, recording: Recording, now: number) {
     const length = loop.settings.barLength * 4
     const raw = ((recording.start - recording.origin) % length + length) % length
-    const step = recording.quantize === 'off' ? 0 : 4 / Number(recording.quantize.slice(2))
-    const position = step ? (Math.round(raw / step) * step) % length : raw
+    const step = 4 / Number(recording.quantize.slice(2))
+    const position = (Math.round(raw / step) * step) % length
     const duration = Math.max(0.001, Math.min(length, now - recording.start))
     const clip = loop.settings.clips[String(recording.index)] ??= []
     clip.push({ ...recording.note, position, duration })

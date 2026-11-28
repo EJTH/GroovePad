@@ -22,6 +22,7 @@ import { version } from '../package.json'
 import { isBeta } from './appChannel'
 import { registerSW } from 'virtual:pwa-register'
 import { cloneLayout, copyBankAsSubGrid, type SubGridClipboard } from './subGridClipboard'
+import { controlUpdateTimingKey, createControlUpdateTiming, DEFAULT_CONTROL_UPDATE_INTERVAL, type ControlUpdateInterval } from './controlUpdate'
 
 function createLayout(): GridLayout {
   return { columns: 4, rows: 4, items: [], connections: [] }
@@ -31,6 +32,7 @@ const banks = ref<Bank[]>([])
 
 const selectedBankId = ref('A')
 const bpm = ref(120)
+const controlUpdateInterval = ref<ControlUpdateInterval>(DEFAULT_CONTROL_UPDATE_INTERVAL)
 const infoText = ref('')
 const infoScrollSpeed = ref(DEFAULT_INFO_SCROLL_SPEED)
 const supportedFormats = supportedRecordingFormats()
@@ -101,6 +103,7 @@ async function initializeStorage() {
     banks.value = data.banks
     selectedBankId.value = data.selectedBankId
     bpm.value = data.bpm
+    controlUpdateInterval.value = data.controlUpdateInterval ?? DEFAULT_CONTROL_UPDATE_INTERVAL
     infoText.value = data.infoText ?? ''
     infoScrollSpeed.value = data.infoScrollSpeed ?? DEFAULT_INFO_SCROLL_SPEED
     recordingFormat.value = data.recordingFormat ?? defaultRecordingFormat
@@ -119,7 +122,7 @@ function saveLocalProject() {
   if (saveTimer !== undefined) window.clearTimeout(saveTimer)
   saveTimer = undefined
   if (!storageReady.value || storageBlocked.value) return
-  const project = { version: 1 as const, bpm: bpm.value, infoText: infoText.value, infoScrollSpeed: infoScrollSpeed.value, recordingFormat: recordingFormat.value,
+  const project = { version: 1 as const, bpm: bpm.value, controlUpdateInterval: controlUpdateInterval.value, infoText: infoText.value, infoScrollSpeed: infoScrollSpeed.value, recordingFormat: recordingFormat.value,
     banks: banks.value, selectedBankId: selectedBankId.value, assets: assets.value }
   saveQueue = saveQueue.then(async () => {
     await saveStoredProject(project)
@@ -159,7 +162,7 @@ async function applyUpdate() {
   }
 }
 
-watch([banks, selectedBankId, bpm, infoText, infoScrollSpeed, recordingFormat, assets], () => {
+watch([banks, selectedBankId, bpm, controlUpdateInterval, infoText, infoScrollSpeed, recordingFormat, assets], () => {
   if (!storageReady.value || storageBlocked.value) return
   if (saveTimer !== undefined) window.clearTimeout(saveTimer)
   saveTimer = window.setTimeout(saveLocalProject, 300)
@@ -259,6 +262,12 @@ const { playing, triggeredByInput, metronomeEnabled, transportClock, beat, toggl
   editing,
   projectError,
 })
+const controlTiming = createControlUpdateTiming({
+  interval: controlUpdateInterval, bpm: () => bpm.value, playing: () => playing.value,
+  transportPosition: () => transportClock.position(), now: () => performance.now(),
+})
+watch([bpm, playing], controlTiming.refresh, { flush: 'sync' })
+provide(controlUpdateTimingKey, controlTiming)
 const busy = ref(false)
 const projectInput = ref<HTMLInputElement | null>(null)
 const bankInput = ref<HTMLInputElement | null>(null)
@@ -383,7 +392,7 @@ async function saveProject() {
   projectError.value = ''
   try {
     const blob = await saveProjectToFile(JSON.parse(JSON.stringify({
-      version: 1, bpm: bpm.value, infoText: infoText.value, infoScrollSpeed: infoScrollSpeed.value, recordingFormat: recordingFormat.value,
+      version: 1, bpm: bpm.value, controlUpdateInterval: controlUpdateInterval.value, infoText: infoText.value, infoScrollSpeed: infoScrollSpeed.value, recordingFormat: recordingFormat.value,
       banks: banks.value, selectedBankId: selectedBankId.value, assets: assets.value,
     })))
     const url = URL.createObjectURL(blob)
@@ -416,6 +425,7 @@ async function loadProject(event: Event) {
     subGridClipboard.value = null
     selectedBankId.value = project.selectedBankId
     bpm.value = project.bpm
+    controlUpdateInterval.value = project.controlUpdateInterval ?? DEFAULT_CONTROL_UPDATE_INTERVAL
     infoText.value = project.infoText ?? ''
     infoScrollSpeed.value = project.infoScrollSpeed ?? DEFAULT_INFO_SCROLL_SPEED
     recordingFormat.value = project.recordingFormat ?? defaultRecordingFormat
@@ -494,6 +504,7 @@ async function newProject() {
     subGridClipboard.value = null
     selectedBankId.value = project.selectedBankId
     bpm.value = project.bpm
+    controlUpdateInterval.value = project.controlUpdateInterval ?? DEFAULT_CONTROL_UPDATE_INTERVAL
     infoText.value = project.infoText ?? ''
     infoScrollSpeed.value = project.infoScrollSpeed ?? DEFAULT_INFO_SCROLL_SPEED
     recordingFormat.value = project.recordingFormat ?? defaultRecordingFormat
@@ -723,7 +734,7 @@ onUnmounted(() => {
         </button>
       </div>
     </SettingsDialog>
-    <TempoDialog v-if="projectSettingsOpen" v-model:bpm="bpm" v-model:info-text="infoText" v-model:info-scroll-speed="infoScrollSpeed"
+    <TempoDialog v-if="projectSettingsOpen" v-model:bpm="bpm" v-model:control-update-interval="controlUpdateInterval" v-model:info-text="infoText" v-model:info-scroll-speed="infoScrollSpeed"
       v-model:recording-format="recordingFormat" :supported-formats="supportedFormats" @close="projectSettingsOpen = false" />
   </main>
 </template>

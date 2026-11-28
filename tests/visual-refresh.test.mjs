@@ -54,11 +54,13 @@ async function environment() {
   }
   const helperSource = await readFile(new URL('../src/composables/useVisualRefresh.ts', import.meta.url), 'utf8')
   const helper = load(ts.transpileModule(helperSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)
+  const timingSource = await readFile(new URL('../src/controlUpdate.ts', import.meta.url), 'utf8')
+  const timing = load(ts.transpileModule(timingSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)
   async function component(path, props, dependencies = {}, emit = () => {}) {
     const source = await readFile(new URL(path, import.meta.url), 'utf8')
     const script = compileScript(parse(source).descriptor, { id: 'test' }).content
     const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
-    const module = load(code, { '../../composables/useVisualRefresh': helper, ...dependencies })
+    const module = load(code, { '../../composables/useVisualRefresh': helper, '../../controlUpdate': timing, ...dependencies })
     const scope = vue.effectScope()
     const api = scope.run(() => module.default.setup(props, { expose() {}, emit }))
     return { api, scope }
@@ -141,47 +143,7 @@ test('loop previews coalesce curves and notes, pause off-screen, and catch up', 
   assert.equal(env.observers[0].disconnected, true)
 })
 
-test('LFO waveform snapshots update at 12 FPS and pause when the page is hidden', async () => {
-  const env = await environment()
-  const props = vue.reactive({ settings: { waveform: 'sine', rateMode: 'free', rate: 1, depth: 1, offset: 0, smoothness: 0, color: 'red' },
-    phase: 0, randomValue: 0 })
-  const lfo = { lfoWaveValue: (waveform, position) => Math.sin(position * 2 * Math.PI),
-    lfoLevel: (raw, settings) => Math.max(-1, Math.min(1, raw * settings.depth + settings.offset)) }
-  const { api, scope } = await env.component('../src/components/widgets/LFOWaveform.vue', props, { '../../lfo': lfo })
-  api.element.value = {}
-  env.mount()
-  env.observers[0].show(true)
-  await vue.nextTick()
-  env.advance(84)
-  const shape = api.shape.value
-  props.phase = 0.1
-  props.phase = 0.2
-  await vue.nextTick()
-  env.advance(83)
-  assert.equal(api.snapshot.value.phase, 0)
-  env.advance(1)
-  assert.equal(api.snapshot.value.phase, 0.2)
-  assert.equal(api.shape.value, shape)
-
-  env.document.visibilityState = 'hidden'
-  env.listeners.get('visibilitychange')()
-  await vue.nextTick()
-  props.phase = 0.7
-  props.settings.depth = 0.5
-  await vue.nextTick()
-  env.advance(500)
-  assert.equal(api.snapshot.value.phase, 0.2)
-  env.document.visibilityState = 'visible'
-  env.listeners.get('visibilitychange')()
-  await vue.nextTick()
-  env.advance(0)
-  assert.equal(api.snapshot.value.phase, 0.7)
-  assert.equal(api.shape.value.depth, 0.5)
-  env.unmount()
-  scope.stop()
-})
-
-test('LFO signal output continues on every animation frame', async () => {
+test('LFO signal output continues at the configured interval', async () => {
   const env = await environment()
   const props = vue.reactive({ label: 'LFO', bpm: 120,
     settings: { waveform: 'sine', rateMode: 'free', rate: 1, depth: 1, offset: 0, smoothness: 0 } })
@@ -195,8 +157,8 @@ test('LFO signal output continues on every animation frame', async () => {
     })
   env.mount()
   for (let time = 10; time <= 100; time += 10) env.frame(time)
-  assert.equal(outputs.length, 9)
-  assert.ok(Math.abs(outputs.at(-1) - Math.sin(0.18 * Math.PI)) < 1e-10)
+  assert.equal(outputs.length, 2)
+  assert.ok(Math.abs(outputs.at(-1) - Math.sin(0.14 * Math.PI)) < 1e-10)
   env.unmount()
   scope.stop()
 })

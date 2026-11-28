@@ -1,7 +1,7 @@
 // Copyright (C) 2026 DON:E (Elias Toft Hansen)
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { canResizeGrid, DEFAULT_GRID_COLOR, DEFAULT_PIANO_COLOR, isValidPlacement, LOOP_WIDGET_BUTTONS, MAX_LOOP_CLIP_INDEX, validPianoRollNoteRange, type Connection, type GridItem, type GridLayout } from './grid'
+import { canResizeGrid, DEFAULT_GRID_COLOR, DEFAULT_PIANO_COLOR, isValidPlacement, LOOP_QUANTIZE_VALUES, LOOP_WIDGET_BUTTONS, MAX_LOOP_CLIP_INDEX, migrateLoopQuantization, validPianoRollNoteRange, type Connection, type GridItem, type GridLayout } from './grid'
 import { createsCycle, inputs, outputs, scales as scaleChoices, selectorConnectionsCompatible, selectorRoutingCompatible, tempoDivisions } from './parameters'
 import { PIANO_ROOT_NOTES } from './music'
 import type { SampleAsset } from './sampleAssets'
@@ -9,6 +9,7 @@ import { RECORDING_FORMATS, type RecordingFormat } from './audio/sessionRecordin
 import type { SubGridPreset } from './presets'
 import { AudioRouteError, validateAudioRoutes } from './audio/audioRoutes'
 import { migrateLegacyLfos } from './lfo'
+import { CONTROL_UPDATE_INTERVALS, type ControlUpdateInterval } from './controlUpdate'
 
 export const DEFAULT_INFO_SCROLL_SPEED = 20
 export const MIN_INFO_SCROLL_SPEED = 1
@@ -28,6 +29,7 @@ export interface SavedProject {
   infoText?: string
   infoScrollSpeed?: number
   recordingFormat?: RecordingFormat
+  controlUpdateInterval?: ControlUpdateInterval
   banks: Bank[]
   selectedBankId: string
   assets?: SampleAsset[]
@@ -123,7 +125,7 @@ function isItem(value: unknown): value is GridItem {
       typeof s.armed === 'boolean' && (s.playing === undefined || typeof s.playing === 'boolean') &&
       typeof s.countIn === 'boolean' && typeof s.metronome === 'boolean' && oneOf(s.syncMode, ['immediate', 'sync']) &&
       (s.widgetButtons === undefined || (object(s.widgetButtons) && LOOP_WIDGET_BUTTONS.every((button) => typeof (s.widgetButtons as Record<string, unknown>)[button.id] === 'boolean'))) &&
-      oneOf(s.quantize, ['off', '1/4', '1/8', '1/16', '1/32']) && oneOf(s.recordScope, ['bank', 'all']) && object(s.clips) &&
+      oneOf(s.quantize, LOOP_QUANTIZE_VALUES) && oneOf(s.recordScope, ['bank', 'all']) && object(s.clips) &&
       (s.mutedRows === undefined || (object(s.mutedRows) && Object.entries(s.mutedRows).every(([index, rows]) =>
         /^(0|[1-9]\d{0,2})$/.test(index) && Number(index) <= MAX_LOOP_CLIP_INDEX && Array.isArray(rows) &&
         rows.every((row: unknown) => object(row) && (row.bankId === undefined || (typeof row.bankId === 'string' && !!row.bankId)) &&
@@ -283,6 +285,7 @@ export function migrateSavedProject(value: unknown): void {
   for (const bank of value.banks) {
     if (!object(bank) || !object(bank.layout) || !Array.isArray(bank.layout.items)) continue
     migrateLegacyLfos(bank.layout)
+    migrateLoopQuantization(bank.layout)
     migrateLayout(bank.layout)
     for (const item of bank.layout.items) {
       if (object(item) && item.orientation === undefined) item.orientation = 'horizontal'
@@ -301,9 +304,6 @@ export function migrateSavedProject(value: unknown): void {
         }
         if (item.settings.countIn === undefined) item.settings.countIn = false
         if (item.settings.metronome === undefined) item.settings.metronome = false
-      }
-      if (object(item) && item.type === 'sequenced-loop' && object(item.settings) && item.settings.quantize === undefined) {
-        item.settings.quantize = 'off'
       }
       if (object(item) && item.type === 'sequenced-loop' && object(item.settings) && item.settings.recordScope === undefined) {
         item.settings.recordScope = 'bank'
@@ -386,6 +386,7 @@ export function migrateSavedProject(value: unknown): void {
   if (Array.isArray(value.subGridPresets)) {
     for (const preset of value.subGridPresets) if (object(preset)) {
       migrateLegacyLfos(preset.layout)
+      migrateLoopQuantization(preset.layout)
       migrateLayout(preset.layout)
     }
   }
@@ -396,6 +397,7 @@ export function isSavedProject(value: unknown): value is SavedProject {
     !within(value.bpm, 1, 300) || (value.infoText !== undefined && typeof value.infoText !== 'string') ||
     (value.infoScrollSpeed !== undefined && !within(value.infoScrollSpeed, MIN_INFO_SCROLL_SPEED, MAX_INFO_SCROLL_SPEED)) ||
     (value.recordingFormat !== undefined && !oneOf(value.recordingFormat, RECORDING_FORMATS.map((format) => format.id))) ||
+    (value.controlUpdateInterval !== undefined && !CONTROL_UPDATE_INTERVALS.some((interval) => interval === value.controlUpdateInterval)) ||
     !Array.isArray(value.banks) || !value.banks.length) return false
   if (value.assets !== undefined && (!Array.isArray(value.assets) ||
     !value.assets.every((asset: unknown) => object(asset) && typeof asset.name === 'string' &&

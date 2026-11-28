@@ -18,10 +18,10 @@ GroovePad is a highly customizable, modular, flexible and open-source music groo
 - A fully modular grid where everything can be rearranged and resized with the following elements currently implemented and many more planned:
   - Instruments
   - Knobs, Faders and modwheel
-  - LFOs and Envelopes. LFO control updates follow 32nd-note intervals at the current tempo, including when playback is stopped; audio-rate modulation remains continuous.
+  - LFOs and Envelopes. LFO control updates, waveform movement, and manual knob and mod-wheel input follow the project control update interval (default: 32nd notes), including when playback is stopped. Sequenced knob and mod-wheel values follow the same interval; audio-rate modulation remains continuous.
   - Arppegiator (More "MIDI" stuff will be added)
   - Pads, pad grids, piano rolls.
-  - A loop sequencer that can record notes and automation on any other compoenent!
+  - A loop sequencer that can record notes and automation on any other compoenent! New note recordings are quantized (default: 1/32); existing notes are unchanged.
   - A simple to use grid system with an optional but powerful wire system that lets you route any value, note or signal for advanced synth modulation or even workflows.
   - SubGrid components that can be used to built reusable patches and workflows.
   - Tone.js exposed as building blocks.

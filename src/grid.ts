@@ -98,10 +98,23 @@ export interface LoopNote { bankId?: string; instrumentId: string; note: number;
 export interface LoopAutomation { bankId?: string; sourceId: string; parameter: string; value: number; active?: boolean; position: number }
 export type LoopRow = { kind: 'note'; bankId?: string; instrumentId: string; note: number } |
   { kind: 'automation'; bankId?: string; sourceId: string; parameter: string }
-export type LoopQuantize = 'off' | '1/4' | '1/8' | '1/16' | '1/32'
-export const LOOP_QUANTIZE_VALUES: LoopQuantize[] = ['off', '1/4', '1/8', '1/16', '1/32']
+export type LoopQuantize = '1/4' | '1/8' | '1/16' | '1/32'
+export const LOOP_QUANTIZE_VALUES: LoopQuantize[] = ['1/4', '1/8', '1/16', '1/32']
+export const DEFAULT_LOOP_QUANTIZE: LoopQuantize = '1/32'
 export function nextLoopQuantize(value: LoopQuantize): LoopQuantize {
   return LOOP_QUANTIZE_VALUES[(LOOP_QUANTIZE_VALUES.indexOf(value) + 1) % LOOP_QUANTIZE_VALUES.length]!
+}
+export function migrateLoopQuantization(layout: unknown): void {
+  if (!layout || typeof layout !== 'object' || !('items' in layout) || !Array.isArray(layout.items)) return
+  for (const item of layout.items) {
+    if (!item || typeof item !== 'object' || !('type' in item) || !('settings' in item) ||
+      !item.settings || typeof item.settings !== 'object') continue
+    const settings = item.settings
+    if (item.type === 'sequenced-loop' && (!('quantize' in settings) || settings.quantize === undefined || settings.quantize === 'off')) {
+      Object.assign(settings, { quantize: DEFAULT_LOOP_QUANTIZE })
+    }
+    if (item.type === 'sub-grid' && 'layout' in settings) migrateLoopQuantization(settings.layout)
+  }
 }
 export const LOOP_WIDGET_BUTTONS = [
   { id: 'play', label: 'Play/Pause', defaultVisible: true },
@@ -239,7 +252,7 @@ export function createControl(id: string, x: number, y: number, type: GridItemTy
     case 'piano-roll': return { ...base, type, label: 'Piano', settings: { color: DEFAULT_PIANO_COLOR, octaves: 1, rootNote: 'C', octaveTranspose: 0, scale: 'chromatic', orientation: 'horizontal', numRows: 1, style: 'pads', pressureMode: 'position' } }
     case 'arpeggiator': return { ...base, type, label: 'Arpeggiator', settings: { color: DEFAULT_GRID_COLOR, enabled: true, style: 'up', rate: '1/8', distance: 12, steps: 0, gate: 0.5, scale: 'chromatic' } }
     case 'output-selector': return { ...base, type, label: 'Output Selector', settings: { index: 0 } }
-    case 'sequenced-loop': return { ...base, type, label: 'Loop sequencer', settings: { color: DEFAULT_GRID_COLOR, barLength: 1, clipIndex: 0, armed: false, countIn: false, metronome: false, syncMode: 'sync', quantize: 'off', recordScope: 'bank', clips: { 0: [] }, automation: { 0: [] } } }
+    case 'sequenced-loop': return { ...base, type, label: 'Loop sequencer', settings: { color: DEFAULT_GRID_COLOR, barLength: 1, clipIndex: 0, armed: false, countIn: false, metronome: false, syncMode: 'sync', quantize: DEFAULT_LOOP_QUANTIZE, recordScope: 'bank', clips: { 0: [] }, automation: { 0: [] } } }
     case 'sub-grid': return {
       ...base,
       type,

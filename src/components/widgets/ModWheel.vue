@@ -1,19 +1,38 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ModWheelSettings, ParameterOutput } from '../../grid'
+import { controlUpdateTimingKey, createControlUpdateQueue } from '../../controlUpdate'
 
 const props = defineProps<{ label: string; settings: ModWheelSettings; rotated?: boolean; automationValue?: number }>()
 const emit = defineEmits<{ output: [output: ParameterOutput]; activity: [active: boolean] }>()
+const timing = inject(controlUpdateTimingKey, undefined)
 const position = ref(0.5)
 const pointer = ref<number | null>(null)
 let livePosition = 0.5
+let active = false
+let ending = false
+const queue = createControlUpdateQueue<number>(timing, (next) => {
+  publishPosition(next, true)
+  if (ending) finishActivity()
+})
 
-function setPosition(next: number, user = false) {
-  position.value = Math.max(0, Math.min(1, next))
-  livePosition = position.value
+function publishPosition(next: number, user = false) {
+  position.value = next
   const normalized = props.settings.autoCenter ? position.value * 2 - 1 : position.value
   emit('output', { parameter: 'value', value: normalized * props.settings.depth, wheelPosition: normalized,
     ...(user ? { user: true } : {}) })
+}
+function setPosition(next: number, user = false) {
+  livePosition = Math.max(0, Math.min(1, next))
+  if (user) queue.push(livePosition)
+  else publishPosition(livePosition)
+}
+function finishActivity() {
+  if (!active) return
+  active = false
+  ending = false
+  emit('activity', false)
+  showAutomation(props.automationValue)
 }
 function move(event: PointerEvent) {
   if (event.pointerId !== pointer.value) return
@@ -29,31 +48,41 @@ function start(event: PointerEvent) {
   event.preventDefault()
   target.setPointerCapture(event.pointerId)
   pointer.value = event.pointerId
-  emit('activity', true)
+  ending = false
+  if (!active) { active = true; emit('activity', true) }
   move(event)
 }
 function end(event: PointerEvent) {
   if (event.pointerId !== pointer.value) return
   pointer.value = null
   if (props.settings.autoCenter) setPosition(0.5, true)
-  emit('activity', false)
+  if (queue.pending !== undefined) ending = true
+  else finishActivity()
 }
 function key(event: KeyboardEvent) {
-  if (event.key === 'ArrowUp' || event.key === 'ArrowRight') setPosition(position.value + 0.05, true)
-  else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') setPosition(position.value - 0.05, true)
+  const current = queue.pending === undefined ? position.value : livePosition
+  if (event.key === 'ArrowUp' || event.key === 'ArrowRight') setPosition(current + 0.05, true)
+  else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') setPosition(current - 0.05, true)
   else return
   event.preventDefault()
 }
-onBeforeUnmount(() => { if (props.settings.autoCenter && pointer.value !== null) setPosition(0.5) })
+onBeforeUnmount(() => {
+  if (props.settings.autoCenter && pointer.value !== null) {
+    queue.cancel()
+    setPosition(0.5)
+  } else queue.flush()
+  finishActivity()
+})
 function showAutomation(value: number | undefined) {
-  if (pointer.value !== null) return
+  if (pointer.value !== null || active) return
   if (value === undefined || props.settings.depth === 0) { position.value = livePosition; return }
   const normalized = value / props.settings.depth
   position.value = Math.max(0, Math.min(1, props.settings.autoCenter ? (normalized + 1) / 2 : normalized))
 }
 onMounted(() => { setPosition(livePosition); showAutomation(props.automationValue) })
 watch([() => props.settings.depth, () => props.settings.autoCenter], () => {
-  setPosition(livePosition)
+  if (queue.pending !== undefined) queue.push(livePosition)
+  else setPosition(livePosition)
   showAutomation(props.automationValue)
 })
 watch(() => props.automationValue, showAutomation)

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 DON:E (Elias Toft Hansen)
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import * as Tone from 'tone'
 import { gridScopes, sameBankScope, MAX_LOOP_CLIP_INDEX, type GridItem, type GridLayout, type HeldNote, type LoopAutomation, type LoopNote, type ParameterOutput } from '../grid'
 import { effectiveControls, type BoundaryNumeric, type NumericSignal } from '../modulation'
@@ -10,6 +10,7 @@ import { applySettingsAutomation } from '../settingsAutomation'
 import { pointerTap } from '../pointerTap'
 import type { Bank } from '../project'
 import { BankEventBus, SequencedLoopEngine, TransportClock, type BankEvent } from '../sequencedLoop'
+import { controlUpdateTimingKey, createControlUpdateQueue } from '../controlUpdate'
 
 type SequencedLoop = Extract<GridItem, { type: 'sequenced-loop' }>
 
@@ -39,6 +40,16 @@ export function useGridPlayback(options: {
   let settingGesture = false
   let automationSequence = 0
   const automationGenerations = new Map<string, number>()
+  const pendingAutomation = new Map<string, { owner: string; key: string; sourceId: string; value: number; active?: boolean; sequence: number }>()
+  const automationQueue = createControlUpdateQueue(inject(controlUpdateTimingKey, undefined), () => {
+    const pending = [...pendingAutomation.values()]
+    pendingAutomation.clear()
+    for (const entry of pending) {
+      let values = loopAutomation.get(entry.owner)
+      if (!values) { loopAutomation.set(entry.owner, new Map()); values = loopAutomation.get(entry.owner)! }
+      values.set(entry.key, { sourceId: entry.sourceId, value: entry.value, active: entry.active, sequence: entry.sequence })
+    }
+  })
   const loopStatus = ref(new Map<string, { enabled: boolean; pending: boolean }>())
   const loopPlayheads = ref(new Map<string, number>())
   const loopEditorPlayheads = ref(new Map<string, { index: number; position: number }>())
@@ -334,22 +345,39 @@ export function useGridPlayback(options: {
     } else if (event.kind === 'loop-automation') {
       if (!event.event) {
         automationGenerations.set(event.owner, (automationGenerations.get(event.owner) ?? 0) + 1)
+        for (const [key, pending] of pendingAutomation) if (pending.owner === event.owner) pendingAutomation.delete(key)
+        if (!pendingAutomation.size) automationQueue.cancel()
         loopAutomation.delete(event.owner)
         return
       }
       if (event.bankId !== options.bankId) return
       const generation = automationGenerations.get(event.owner) ?? 0
       const apply = () => {
-        if (automationGenerations.get(event.owner) !== generation) return
+        if ((automationGenerations.get(event.owner) ?? 0) !== generation) return
+        const key = `${event.event!.sourceId}:${event.event!.parameter}`
+        const pendingKey = JSON.stringify([event.owner, key])
         if (event.remove) {
-          loopAutomation.get(event.owner)?.delete(`${event.event!.sourceId}:${event.event!.parameter}`)
+          pendingAutomation.delete(pendingKey)
+          if (!pendingAutomation.size) automationQueue.cancel()
+          loopAutomation.get(event.owner)?.delete(key)
+          return
+        }
+        const source = options.layout().items.find((item) => item.id === event.event!.sourceId)
+        const parameter = event.event!.parameter
+        const sequence = ++automationSequence
+        if ((source?.type === 'knob' && (parameter === 'value' || parameter === 'setting:knob:value')) ||
+          (source?.type === 'mod-wheel' && parameter === 'value')) {
+          pendingAutomation.delete(pendingKey)
+          pendingAutomation.set(pendingKey, { owner: event.owner, key, sourceId: event.event!.sourceId,
+            value: event.event!.value, active: event.event!.active, sequence })
+          automationQueue.push(true)
           return
         }
         let values = loopAutomation.get(event.owner)
         if (!values) { loopAutomation.set(event.owner, new Map()); values = loopAutomation.get(event.owner)! }
-        values.set(`${event.event!.sourceId}:${event.event!.parameter}`, {
+        values.set(key, {
           sourceId: event.event!.sourceId, value: event.event!.value,
-          active: event.event!.active, sequence: ++automationSequence,
+          active: event.event!.active, sequence,
         })
       }
       if (event.time !== undefined && event.time > Tone.immediate()) Tone.getDraw().schedule(apply, event.time)
@@ -527,6 +555,8 @@ export function useGridPlayback(options: {
   onBeforeUnmount(() => {
     finishSettingChanges()
     if (playheadFrame !== undefined) cancelAnimationFrame(playheadFrame)
+    automationQueue.cancel()
+    pendingAutomation.clear()
     loopEngine.stop()
     unsubscribeBankEvents()
   })
