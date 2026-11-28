@@ -1,7 +1,7 @@
 // Copyright (C) 2026 DON:E (Elias Toft Hansen)
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { computed, ref, type Ref } from 'vue'
+import { ref, type Ref } from 'vue'
 import { canSwapItems, copyControl, isValidPlacement, type GridItem, type GridLayout } from '../grid'
 
 interface Interaction {
@@ -16,13 +16,13 @@ interface Interaction {
 
 interface DropAction {
   original: GridItem
-  candidate: GridItem
-  swapId?: string
+  swapId: string
 }
 
 export function useGridInteraction(options: {
   getLayout: () => GridLayout
   isEditing: () => boolean
+  isDuplicating: () => boolean
   grid: Ref<HTMLElement | null>
   message: Ref<string>
   openSettings: (item: GridItem) => void
@@ -32,11 +32,6 @@ export function useGridInteraction(options: {
   const interaction = ref<Interaction | null>(null)
   const dropAction = ref<DropAction | null>(null)
   let settingsClickItemId: string | null = null
-  const canCopyDrop = computed(() => {
-    const drop = dropAction.value
-    return !!drop && isValidPlacement(options.getLayout(), copyControl(drop.candidate, options.nextControlId()))
-  })
-
   function startInteraction(event: PointerEvent, item: GridItem, mode: 'move' | 'resize') {
     if (!options.isEditing() || interaction.value || event.button !== 0) return
     settingsClickItemId = null
@@ -83,14 +78,25 @@ export function useGridInteraction(options: {
     if (!cancelled) updateInteraction(event)
     interaction.value = null
     if (cancelled) return
-    if (!current.moved) {
+    if (!current.moved && !options.isDuplicating()) {
       settingsClickItemId = current.original.id
-    } else if (current.mode === 'move') {
+    } else if (current.moved && current.mode === 'move') {
       const grid = options.grid.value
       if (!grid) return
       const rect = grid.getBoundingClientRect()
       if (event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) {
         options.message.value = 'Drop the control inside the grid.'
+        return
+      }
+      if (options.isDuplicating()) {
+        const candidate = copyControl(current.candidate, options.nextControlId())
+        if (!isValidPlacement(layout, candidate)) {
+          options.message.value = 'The duplicate must fit inside the grid without overlapping another control.'
+        } else if (!options.validateCopy || options.validateCopy(candidate)) {
+          if (candidate.type === 'sequenced-loop') candidate.settings.armed = false
+          layout.items.push(candidate)
+          options.message.value = ''
+        }
         return
       }
       const x = Math.floor((event.clientX - rect.left) / rect.width * layout.columns)
@@ -102,38 +108,43 @@ export function useGridInteraction(options: {
           options.message.value = 'These controls cannot be swapped without overlapping or leaving the grid.'
           return
         }
-        dropAction.value = { original: current.original, candidate: current.candidate, swapId: target.id }
+        dropAction.value = { original: current.original, swapId: target.id }
       } else if (current.candidate.x !== current.original.x || current.candidate.y !== current.original.y) {
         if (!isValidPlacement(layout, current.candidate)) {
           options.message.value = 'The control must fit inside the grid without overlapping another control.'
           return
         }
-        dropAction.value = { original: current.original, candidate: current.candidate }
+        const index = layout.items.findIndex((item) => item.id === current.original.id)
+        if (index === -1) {
+          options.message.value = 'The control no longer exists.'
+          return
+        }
+        layout.items[index] = current.candidate
       }
       options.message.value = ''
-    } else if (isValidPlacement(layout, current.candidate)) {
+    } else if (current.moved && isValidPlacement(layout, current.candidate)) {
       const index = layout.items.findIndex((item) => item.id === current.original.id)
       if (index !== -1) layout.items[index] = current.candidate
       options.message.value = ''
-    } else {
+    } else if (current.moved) {
       options.message.value = 'The control must fit inside the grid without overlapping another control.'
     }
   }
 
   function clickInteraction(event: MouseEvent, item: GridItem) {
-    const shouldOpen = options.isEditing() && (event.detail === 0 || settingsClickItemId === item.id)
+    const shouldOpen = options.isEditing() && !options.isDuplicating() && (event.detail === 0 || settingsClickItemId === item.id)
     settingsClickItemId = null
     if (shouldOpen) options.openSettings(item)
   }
 
-  function completeDrop(action: 'move' | 'copy' | 'swap') {
+  function completeDrop() {
     const drop = dropAction.value
     const layout = options.getLayout()
     if (!drop) return
     const index = layout.items.findIndex((item) => item.id === drop.original.id)
     if (index < 0) {
       options.message.value = 'The control no longer exists.'
-    } else if (action === 'swap') {
+    } else {
       const otherIndex = layout.items.findIndex((item) => item.id === drop.swapId)
       const first = layout.items[index]
       const other = layout.items[otherIndex]
@@ -144,28 +155,12 @@ export function useGridInteraction(options: {
         layout.items[otherIndex] = { ...other, x: first.x, y: first.y }
         options.message.value = ''
       }
-    } else {
-      const candidate = action === 'copy' ? copyControl(drop.candidate, options.nextControlId()) : drop.candidate
-      if (!isValidPlacement(layout, candidate)) {
-        options.message.value = 'The control must fit inside the grid without overlapping another control.'
-      } else if (action === 'copy') {
-        if (options.validateCopy && !options.validateCopy(candidate)) {
-          dropAction.value = null
-          return
-        }
-        if (candidate.type === 'sequenced-loop') candidate.settings.armed = false
-        layout.items.push(candidate)
-        options.message.value = ''
-      } else {
-        layout.items[index] = candidate
-        options.message.value = ''
-      }
     }
     dropAction.value = null
   }
 
   function itemStyle(item: GridItem) {
-    const candidate = interaction.value?.original.id === item.id ? interaction.value.candidate : item
+    const candidate = !options.isDuplicating() && interaction.value?.original.id === item.id ? interaction.value.candidate : item
     const position = isValidPlacement(options.getLayout(), candidate) ? candidate : item
     return {
       gridColumn: `${position.x + 1} / span ${position.width}`,
@@ -173,5 +168,5 @@ export function useGridInteraction(options: {
     }
   }
 
-  return { interaction, dropAction, canCopyDrop, startInteraction, updateInteraction, endInteraction, clickInteraction, completeDrop, itemStyle }
+  return { interaction, dropAction, startInteraction, updateInteraction, endInteraction, clickInteraction, completeDrop, itemStyle }
 }

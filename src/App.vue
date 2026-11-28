@@ -204,7 +204,7 @@ const tool = ref<ToolMode>(null)
 const repeatDivision = ref<RepeatDivision>('1/16')
 const editing = computed(() => tool.value === 'edit')
 const wiring = computed(() => tool.value === 'wire')
-const toolLabel = computed(() => tool.value ? ({ edit: 'EDIT MODE', wire: 'WIRE MODE', volume: 'VOLUME MODE', repeat: 'NOTE REPEAT' })[tool.value] : '')
+const toolLabel = computed(() => tool.value ? ({ edit: 'EDIT MODE', duplicate: 'DUPLICATE MODE', wire: 'WIRE MODE', volume: 'VOLUME MODE', repeat: 'NOTE REPEAT' })[tool.value] : '')
 const gridSettingsOpen = ref(false)
 const projectSettingsOpen = ref(false)
 const assetsOpen = ref(false)
@@ -731,7 +731,8 @@ onUnmounted(() => {
         :bank-events="bankEvents"
         :layout="bank.layout"
         :active="bank.id === selectedBankId"
-        :editing="editing && bank.id === selectedBankId"
+        :editing="(editing || tool === 'duplicate') && bank.id === selectedBankId"
+        :duplicating="tool === 'duplicate' && bank.id === selectedBankId"
         :wiring="wiring && bank.id === selectedBankId"
         :volume-mode="tool === 'volume' && bank.id === selectedBankId"
         :repeat-division="tool === 'repeat' && bank.id === selectedBankId ? repeatDivision : undefined"

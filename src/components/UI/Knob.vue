@@ -3,7 +3,7 @@ import { inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { KnobSettings, ParameterOutput } from '../../grid'
 import { controlUpdateTimingKey, createControlUpdateQueue } from '../../controlUpdate'
 
-const props = defineProps<{ label: string; settings: KnobSettings; emitInitial?: boolean; rotated?: boolean }>()
+const props = defineProps<{ label: string; settings: KnobSettings; controlSettings?: KnobSettings; emitInitial?: boolean; rotated?: boolean }>()
 const emit = defineEmits<{ output: [output: ParameterOutput]; activity: [active: boolean] }>()
 const timing = inject(controlUpdateTimingKey, undefined)
 const dragPixelsPerStep = 1
@@ -93,7 +93,9 @@ function start(event: PointerEvent) {
   if (!active) { active = true; emit('activity', true) }
   lastX = event.clientX
   lastY = event.clientY
-  dragValue = currentValue()
+  dragValue = props.controlSettings?.value ?? currentValue()
+  sampled = false
+  updateDisplay(dragValue)
   lastDragValue = dragValue
 }
 

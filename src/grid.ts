@@ -65,7 +65,7 @@ export interface LfoSettings {
 export interface ModWheelSettings { depth: number; autoCenter: boolean; recordAutomation: boolean }
 export type Scale = 'chromatic' | 'major' | 'minor' | 'dorian' | 'phrygian' | 'lydian' | 'mixolydian' | 'locrian' | 'major-pentatonic' | 'minor-pentatonic' | 'blues'
 export type TempoDivision = '1/1' | '3/4' | '1/2' | '1/4' | '1/8' | '1/16' | '1/32'
-export type ToolMode = 'edit' | 'wire' | 'volume' | 'repeat' | null
+export type ToolMode = 'edit' | 'duplicate' | 'wire' | 'volume' | 'repeat' | null
 export type RepeatDivision = '1/4' | '1/8' | '1/16' | '1/32'
 export type PianoRollStyle = 'pads' | 'whites-blacks' | 'glide-strip'
 export interface PianoRollSettings { color: string; octaves: number; rootNote: PianoRootNote; octaveTranspose: number; scale: Scale; orientation: 'horizontal' | 'vertical'; numRows: number; style: PianoRollStyle; pressureMode: 'pressure' | 'position' }

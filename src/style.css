@@ -760,6 +760,11 @@ button:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.toast--hint,
+.toast--notice {
+  background: #f8f8f5e6;
+}
+
 .toast--error {
   border-color: #a55347;
   color: #832f24;

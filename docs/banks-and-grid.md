@@ -16,10 +16,12 @@ Choose **Edit** in the toolbar. In edit mode:
 
 1. Click an empty cell to add a control.
 2. Click a control to open its settings.
-3. Drag or use the control's edit affordances to move or resize it.
-4. Duplicate or remove a control from its settings.
+3. Drag a control to move it, or use its resize handle to resize it. Dropping onto another control offers to swap them.
+4. Remove a control from its settings.
 
-Edit and Wire mode instructions appear as dismissible notifications at the bottom of the workspace. Grid errors and app-wide notices also appear there. Tap a dismissible notification anywhere to close it.
+Choose **Duplicate controls** in the toolbar and drag a control to an empty space to duplicate it. The copy must fit without overlapping another control and does not include its external wires. Duplicated Sequenced Loop controls are disarmed. The tool also works inside SubGrids.
+
+Edit, Duplicate, and Wire mode instructions appear as dismissible notifications at the bottom of the workspace. Grid errors and app-wide notices also appear there. Tap a dismissible notification anywhere to close it.
 
 The grid supports up to eight columns and ten rows. Resizing is constrained so existing controls remain inside the grid and do not overlap.
 

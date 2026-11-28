@@ -517,8 +517,15 @@ export function useGridPlayback(options: {
   })
   const displayItems = computed(() => {
     const modulationLayout = options.modulationLayout?.() ?? options.layout()
-    return effectiveControls({ ...modulationLayout, items: automationItems.value }, effectiveSignals.value,
+    const effectiveItems = effectiveControls({ ...modulationLayout, items: automationItems.value }, effectiveSignals.value,
       options.boundaryNumeric?.() ?? [], options.boundaryOutputs, true)
+    return effectiveItems.map((item) => {
+      if (item.type !== 'knob' || !liveControls.has(item.id)) return item
+      const base = automationItems.value.find((candidate) => candidate.id === item.id)
+      return base?.type === 'knob'
+        ? { ...item, settings: { ...item.settings, value: base.settings.value } }
+        : item
+    })
   })
   watch(() => displayItems.value.filter((item) => item.type === 'sequenced-loop').map((item) =>
     ({ id: item.id, index: item.settings.clipIndex })), (selections) => {

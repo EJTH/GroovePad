@@ -54,6 +54,7 @@ const props = defineProps<{
   active: boolean
   rootLayout?: GridLayout
   editing: boolean
+  duplicating?: boolean
   wiring: boolean
   volumeMode?: boolean
   repeatDivision?: RepeatDivision
@@ -555,18 +556,16 @@ const cells = computed(() => Array.from({ length: props.layout.columns * props.l
   y: Math.floor(index / props.layout.columns),
 })))
 
-watch(() => props.editing, (editing) => {
+watch([() => props.editing, () => props.duplicating], ([editing]) => {
   if (editing) widgetEditor.value = null
-  if (!editing) {
-    selectedId.value = null
-    newControl.value = false
-    addPosition.value = null
-    interaction.value = null
-    dropAction.value = null
-    subgridConfig.value = false
-    subgridSettingsOpen.value = false
-    message.value = ''
-  }
+  selectedId.value = null
+  newControl.value = false
+  addPosition.value = null
+  interaction.value = null
+  dropAction.value = null
+  subgridConfig.value = false
+  subgridSettingsOpen.value = false
+  message.value = ''
 })
 
 watch(() => props.configurationMode, (configurationMode) => {
@@ -715,10 +714,11 @@ function openSettings(item: GridItem) {
   message.value = ''
 }
 
-const { interaction, dropAction, canCopyDrop, startInteraction, updateInteraction, endInteraction, clickInteraction, completeDrop, itemStyle } =
+const { interaction, dropAction, startInteraction, updateInteraction, endInteraction, clickInteraction, completeDrop, itemStyle } =
   useGridInteraction({
     getLayout: () => props.layout,
     isEditing: () => props.editing,
+    isDuplicating: () => !!props.duplicating,
     grid,
     message,
     openSettings,
@@ -962,6 +962,7 @@ function publishLfo(item: Extract<GridItem, { type: 'lfo' }>, value: number, aud
   if (now - (lfoKnobDisplayTimes.get(item.id) ?? -Infinity) < lfoKnobDisplayIntervalMs) return
   lfoKnobDisplayTimes.set(item.id, now)
   for (const id of knobs) {
+    if (liveControls.has(id)) continue
     const target = props.layout.items.find((candidate) => candidate.id === id)
     const sample = audioGraph.value?.getModulationSample(id)
     if (target?.type !== 'knob' || sample === undefined || !Number.isFinite(sample)) continue
@@ -1042,7 +1043,7 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
 <template>
   <div class="grid-editor">
     <ToastMessage v-if="active && !openSubgrid && editing && !wiring" kind="hint" dismissible
-      message="Tap + to add a control. Tap a control to edit it." />
+      :message="duplicating ? 'Drag a control to an empty space to duplicate it. Copies do not include wires.' : 'Tap + to add a control. Tap a control to edit it; drag it to move.'" />
     <ToastMessage v-if="active && !openSubgrid && wiring && !wireHintDismissed" kind="hint" dismissible
       :message="wireReplug ? 'Choose a control for the selected wire end, or remove the wire.' : wireFirst ? 'Choose a destination control.' : 'Drag from a source to a destination, or tap each in order. Drag a socket to reconnect a wire.'"
       @dismiss="dismissWireHint">
@@ -1093,19 +1094,19 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
           :key="`${cell.x}-${cell.y}`"
           type="button"
           class="grid-cell"
-          :class="{ editable: editing && !wiring }"
+          :class="{ editable: editing && !duplicating && !wiring }"
           :style="{ gridColumn: cell.x + 1, gridRow: cell.y + 1 }"
-          :disabled="!editing || wiring || isOccupied(cell.x, cell.y)"
+          :disabled="!editing || duplicating || wiring || isOccupied(cell.x, cell.y)"
           :aria-label="`Add control at column ${cell.x + 1}, row ${cell.y + 1}`"
           @click="addItem(cell.x, cell.y)"
-        ><span v-if="editing && !wiring" aria-hidden="true">+</span></button>
+        ><span v-if="editing && !duplicating && !wiring" aria-hidden="true">+</span></button>
 
         <template v-for="{ item, original } in renderedItems" :key="item.id">
         <Teleport :to="surfaceTarget || 'body'" :disabled="!surfaceTarget || !ownerSettings?.surfaceItemIds.includes(item.id)">
         <div class="grid-item" :style="surfaceTarget && ownerSettings?.surfaceItemIds.includes(item.id) ? surfaceStyle(original) : itemStyle(original)">
           <div v-show="!editing && !wiring && !volumeMode" class="grid-item-component" :class="{ rotated: item.orientation === 'vertical' }">
             <MPCPad v-if="item.type === 'pad' && original.type === 'pad'" :ref="padDisplayRef(item.id)" :label="original.label" :settings="original.settings" :rotated="original.orientation === 'vertical'" :repeat-division="repeatDivision" :bpm="bpm" :playing="playing" :transport-clock="clock" v-on="controlOutputListeners(item.id)" />
-            <Knob v-else-if="item.type === 'knob'" :ref="(instance) => setKnobDisplay(item.id, instance)" :label="item.label" :settings="item.settings" :rotated="item.orientation === 'vertical'" emit-initial @output="handleOutput(item, $event)" @activity="controlActivity(item.id, $event)" />
+            <Knob v-else-if="item.type === 'knob'" :ref="(instance) => setKnobDisplay(item.id, instance)" :label="item.label" :settings="item.settings" :control-settings="original.type === 'knob' ? original.settings : item.settings" :rotated="item.orientation === 'vertical'" emit-initial @output="handleOutput(item, $event)" @activity="controlActivity(item.id, $event)" />
             <LFO v-else-if="item.type === 'lfo'" :label="item.label" :settings="item.settings" :bpm="bpm" :playing="playing" :transport-clock="transportClock" :source-id="item.id" :sample-lfo="sampleLfo" :publish-value="(value, available) => publishLfo(item, value, available)" />
             <ModWheel v-else-if="item.type === 'mod-wheel'" :label="item.label" :settings="item.settings" :rotated="item.orientation === 'vertical'" :automation-value="displayedAutomation(item.id, 'value')" @output="handleOutput(item, $event)" @activity="controlActivity(item.id, $event)" />
             <PianoRoll v-else-if="item.type === 'piano-roll' && original.type === 'piano-roll'" :label="original.label" :settings="original.settings" :rotated="original.orientation === 'vertical'" :repeat-division="repeatDivision" :bpm="bpm" :playing="playing" :transport-clock="clock" v-on="controlOutputListeners(item.id)" />
@@ -1173,7 +1174,7 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
             class="grid-item-main editing"
             :class="{ 'has-color': 'color' in original.settings, 'subgrid-edit': original.type === 'sub-grid' }"
             :style="'color' in original.settings ? { '--item-color': original.settings.color } : undefined"
-            :aria-label="`Edit or move ${original.label}`"
+            :aria-label="duplicating ? `Drag to duplicate ${original.label}` : `Edit or move ${original.label}`"
             @pointerdown="startInteraction($event, original, 'move')"
             @pointermove="updateInteraction"
             @pointerup="endInteraction($event)"
@@ -1185,7 +1186,7 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
           <span v-if="!editing && selectorFlash?.targetId === item.id" :key="selectorFlash.sequence"
             class="selector-receiver-flash" aria-hidden="true"></span>
           <button
-            v-if="editing && !wiring"
+            v-if="editing && !duplicating && !wiring"
             type="button"
             class="resize-handle"
             :aria-label="`Resize ${item.label}; or use control settings`"
@@ -1221,17 +1222,17 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
     <div v-if="openSubgrid" class="subgrid-navigation">
       <button type="button" @click="leaveSubgrid">Back</button>
       <strong>{{ openSubgrid.label }}</strong>
-      <button v-if="editing && presetStore" type="button" class="subgrid-icon-button"
+      <button v-if="editing && !duplicating && presetStore" type="button" class="subgrid-icon-button"
         aria-label="Save preset" title="Save preset" @click="saveOpenSubgridPreset">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h13l3 3v15H4zM7 3v6h9V3M7 21v-8h10v8" /></svg>
       </button>
-      <button v-if="editing" type="button" class="subgrid-icon-button" aria-label="Configure inputs and outputs"
+      <button v-if="editing && !duplicating" type="button" class="subgrid-icon-button" aria-label="Configure inputs and outputs"
         title="Configure IO and control surface" :aria-pressed="subgridConfig" @click="subgridConfig = !subgridConfig">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 3h4v4H4zM5 1v2M7 1v2M6 7v2c0 6 12 0 12 6v2M16 17h4v4h-4zM17 21v2M19 21v2" />
         </svg>
       </button>
-      <button v-if="editing" type="button" class="subgrid-icon-button" aria-label="Grid settings"
+      <button v-if="editing && !duplicating" type="button" class="subgrid-icon-button" aria-label="Grid settings"
         title="Grid settings" @click="subgridSettingsOpen = true">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 12h16M12 4v16" /></svg>
       </button>
@@ -1252,6 +1253,7 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
         :boundary-numeric="boundaryNumericForSubGrid(item.id)"
         :surface-target="openSubgridId !== item.id && !editing && !wiring && !volumeMode ? surfaceTargets.get(item.id) : undefined"
         :editing="editing && openSubgridId === item.id && !subgridConfig" :wiring="wiring && openSubgridId === item.id && !subgridConfig"
+        :duplicating="duplicating && openSubgridId === item.id && !subgridConfig"
         :volume-mode="volumeMode && openSubgridId === item.id"
         :settings-open="openSubgridId === item.id && (settingsOpen || subgridSettingsOpen)"
         @close-settings="subgridSettingsOpen = false; emit('closeSettings')" @audio-error="setNestedAudioError(item.id, $event)"
@@ -1262,17 +1264,10 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
       :protected-ports="protectedPorts" @close="configuringId = null" />
 
     <SettingsDialog v-if="dropAction" title="Place control" @close="dropAction = null">
-      <p v-if="dropAction.swapId">Swap these controls?</p>
-      <p v-else>Move or copy this control? Copies do not include wires.</p>
+      <p>Swap these controls?</p>
       <div class="settings-actions">
-        <button v-if="dropAction.swapId" type="button" @click="completeDrop('swap')">Swap</button>
-        <template v-else>
-          <button type="button" @click="completeDrop('move')">Move</button>
-          <button type="button" :disabled="!canCopyDrop" @click="completeDrop('copy')">Copy</button>
-        </template>
-
+        <button type="button" @click="completeDrop()">Swap</button>
       </div>
-      <p v-if="!dropAction.swapId && !canCopyDrop" class="grid-message">There is not enough separate space to copy here.</p>
     </SettingsDialog>
 
     <SettingsDialog v-if="settingsOpen && !openSubgrid" title="Grid settings" @close="resizeGrid">

@@ -57,7 +57,7 @@ function changeInstrumentType(type: InstrumentType) {
 </template>
 
 <style scoped>
-.instrument-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.instrument-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
 .pad-mode-setting { display: flex; flex-direction: column; gap: 4px; }
 .instrument-types button { min-width: 0; min-height: 64px; padding: 8px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 4px; background: #292a26; color: #ecece8; text-align: left; cursor: pointer; }
 .instrument-types button:hover, .instrument-types button.selected { border-color: var(--accent); background: #32372b; }
