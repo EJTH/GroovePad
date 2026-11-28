@@ -79,7 +79,7 @@ watch([() => visible.value ? currentPlayhead() : undefined, visible], ([playhead
 </template>
 
 <style>
-.loop-preview { position: relative; display: block; width: 100%; height: 100%; min-height: 4px; pointer-events: none; }
+.loop-preview { position: relative; display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; pointer-events: none; }
 .loop-preview-grid { fill: none; stroke: color-mix(in srgb, var(--loop-color) 20%, transparent); stroke-width: .6; }
 .loop-preview-curve { fill: none; stroke: var(--loop-color); stroke-width: 1.5; opacity: .8; }
 .loop-preview-note { fill: var(--loop-color); }
