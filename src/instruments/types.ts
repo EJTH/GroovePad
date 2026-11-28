@@ -3,7 +3,7 @@
 
 export type InstrumentType = 'sample-hit' | 'sample-loop' | '303' | '808' | '909'
 export type DrumKitType = '808' | '909'
-export type DrumType = 'kick' | 'snare' | 'closed-hat' | 'open-hat' | 'rim' | 'tom'
+export type DrumType = 'kick' | 'snare' | 'clap' | 'closed-hat' | 'open-hat' | 'rim' | 'tom'
 
 export interface ADSREnvelope {
   attack: number

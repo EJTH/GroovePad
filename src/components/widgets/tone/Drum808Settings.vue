@@ -13,6 +13,7 @@ defineProps<{ draft: Extract<GridItem, { type: 'instrument-pad' }> }>()
       <select v-model="draft.settings.instrumentParams.drum" required>
         <option value="kick">Kick</option>
         <option value="snare">Snare</option>
+        <option value="clap">Clap</option>
         <option value="closed-hat">Closed Hat</option>
         <option value="open-hat">Open Hat</option>
         <option value="rim">Rim</option>

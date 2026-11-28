@@ -71,7 +71,7 @@ function settings(item: GridItem): Setting[] {
         })
       }
     } else if (s.instrumentType === '808' || s.instrumentType === '909') {
-      choice('drum', params.drum, ['kick', 'snare', 'closed-hat', 'open-hat', 'rim', 'tom'], (value) => { params.drum = value })
+      choice('drum', params.drum, ['kick', 'snare', 'clap', 'closed-hat', 'open-hat', 'rim', 'tom'], (value) => { params.drum = value })
     }
   } else if (item.type === 'tone-element' && item.settings.elementType === 'envelope') {
     const s = item.settings

@@ -478,6 +478,41 @@ button:focus-visible {
 }
 
 .settings-actions { display: flex; gap: 8px; }
+.preset-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.preset-info { min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.preset-info small { opacity: 0.7; }
+.preset-actions { display: flex; flex-shrink: 0; gap: 6px; }
+.preset-icon-button {
+  width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center;
+  padding: 8px; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--surface); color: inherit; cursor: pointer;
+}
+.preset-icon-button:disabled { opacity: 0.5; cursor: not-allowed; }
+.preset-icon-button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.preset-list, .preset-picker-list { max-height: min(40vh, 360px); overflow-y: auto; }
+.preset-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.1fr) minmax(0, 0.9fr) 40px;
+  align-items: end;
+  gap: 6px;
+  margin: 12px 0;
+}
+.preset-filters label { min-width: 0; display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.preset-filters input, .preset-filters select {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid #565850;
+  border-radius: 4px;
+  background: #171816;
+  color: #ecece8;
+  font: inherit;
+  font-size: 13px;
+}
+.preset-filters :is(input, select, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.preset-sort-direction { align-self: end; }
 .bank-form { display: grid; gap: 10px; }
 .import-bank-list { display: grid; gap: 8px; }
 .import-bank-list button {
@@ -589,6 +624,7 @@ button:focus-visible {
 .dialog-body {
   overflow-y: auto;
   flex: 1;
+  min-height: 0;
   padding: 16px;
 }
 
@@ -602,6 +638,11 @@ button:focus-visible {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+.bank-source-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 390px) {
+  .bank-source-choices { grid-template-columns: 1fr; }
+  .bank-source-choices .control-picker-button { min-height: 64px; flex-direction: row; align-items: center; }
 }
 
 .control-picker-button {

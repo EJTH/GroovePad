@@ -39,8 +39,9 @@ import { cloneClip } from '../loopRows'
 import { pasteSubGridLayout, type SubGridClipboard } from '../subGridClipboard'
 import SubGridConfigDialog from './SubGridConfigDialog.vue'
 import type { ADSREnvelope } from '../instruments/types'
-import { gridPresetKey, type GridPreset } from '../gridPresets'
+import { gridPresetKey, matchesPresetFilter, sortPresetEntries, type GridPreset, type PresetCategory, type PresetSort, type PresetSortDirection } from '../gridPresets'
 import { sampleAssetKey, samplesInBanks } from '../sampleAssets'
+import PresetFilters from './PresetFilters.vue'
 
 interface BoundaryNote {
   id: string
@@ -98,7 +99,28 @@ const grid = ref<HTMLElement | null>(null)
 const message = ref('')
 const presetStore = inject(gridPresetKey, null)
 const sampleStore = inject(sampleAssetKey, null)
-const presetMessage = ref('')
+const presetPickerOpen = ref(false)
+const factoryPresetOptions = ref<GridPreset[]>([])
+const factoryPresetsLoading = ref(false)
+const factoryPresetsError = ref('')
+const presetSearch = ref('')
+const presetCategory = ref<PresetCategory>('all')
+const presetSort = ref<PresetSort>('name')
+const presetDirection = ref<PresetSortDirection>('asc')
+const visibleSubgridPresets = computed(() => {
+  const pending = presetStore?.pendingFactoryPreset.value
+  const personal = presetStore?.presets.value.filter((preset) => preset.kind === 'subgrid') ?? []
+  const pendingSource = personal.some((preset) => preset.id === pending?.id) ? 'user' : 'factory'
+  const entries: { preset: GridPreset; name: string; source: 'user' | 'factory'; selected: boolean }[] = [
+    ...personal.filter((preset) => preset.id !== pending?.id)
+      .map((preset) => ({ preset, name: preset.name, source: 'user' as const, selected: false })),
+    ...factoryPresetOptions.value.filter((preset) => !(pending && pendingSource === 'factory' && preset.name === pending.name))
+      .map((preset) => ({ preset, name: preset.name, source: 'factory' as const, selected: false })),
+  ]
+  if (pending) entries.push({ preset: pending, name: pending.name, source: pendingSource, selected: true })
+  return sortPresetEntries(entries.filter((entry) => matchesPresetFilter(entry.name, presetSearch.value,
+    presetCategory.value, entry.preset.categoryName)), presetSort.value, presetDirection.value)
+})
 const audioError = ref('')
 const processorError = ref('')
 const nestedAudioErrors = reactive(new Map<string, string>())
@@ -701,6 +723,9 @@ function audioItemsCompatible(items: GridItem[]) {
 function addItem(x: number, y: number) {
   selectedId.value = null
   addPosition.value = { x, y }
+  presetPickerOpen.value = false
+  presetSearch.value = ''
+  presetCategory.value = 'all'
   message.value = ''
 }
 
@@ -731,15 +756,10 @@ function pasteSubGrid() {
   newControl.value = true
 }
 
-async function saveOpenSubgridPreset() {
+function saveOpenSubgridPreset() {
   const item = openSubgrid.value
   if (!item || item.type !== 'sub-grid' || !presetStore) return
-  try {
-    await presetStore.saveSubgrid(item, `${bankId}/${item.id}`)
-    presetMessage.value = 'SubGrid saved to the preset library.'
-  } catch (error) {
-    presetMessage.value = `Could not save preset: ${error instanceof Error ? error.message : String(error)}`
-  }
+  presetStore.saveSubgrid(item, `${bankId}/${item.id}`)
 }
 
 function addSubgridPreset(preset: GridPreset) {
@@ -754,11 +774,28 @@ function addSubgridPreset(preset: GridPreset) {
     if (!audioItemsCompatible([...props.layout.items, item])) return
     props.layout.items.push(item)
     for (const asset of samplesInBanks(preset.project.banks)) sampleStore?.add(asset)
+    if (presetStore.pendingFactoryPreset.value?.id === preset.id) presetStore.pendingFactoryPreset.value = null
     addPosition.value = null
+    presetPickerOpen.value = false
     selectedId.value = item.id
     newControl.value = true
   } catch (error) {
     message.value = `Could not add preset: ${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
+async function openPresetPicker() {
+  if (!presetStore) return
+  presetPickerOpen.value = true
+  factoryPresetsLoading.value = true
+  factoryPresetsError.value = ''
+  try {
+    factoryPresetOptions.value = await presetStore.loadFactorySubgrids()
+  } catch (error) {
+    factoryPresetOptions.value = []
+    factoryPresetsError.value = `Factory presets could not be loaded: ${error instanceof Error ? error.message : String(error)}`
+  } finally {
+    factoryPresetsLoading.value = false
   }
 }
 
@@ -767,7 +804,6 @@ function enterSubgrid(id: string) {
   selectedId.value = null
   newControl.value = false
   message.value = ''
-  presetMessage.value = ''
   openSubgridId.value = id
 }
 
@@ -1729,7 +1765,10 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
     <div v-if="openSubgrid" class="subgrid-navigation">
       <button type="button" @click="leaveSubgrid">Back</button>
       <strong>{{ openSubgrid.label }}</strong>
-      <button v-if="editing && presetStore" type="button" @click="saveOpenSubgridPreset">Save preset</button>
+      <button v-if="editing && presetStore" type="button" class="subgrid-icon-button"
+        aria-label="Save preset" title="Save preset" @click="saveOpenSubgridPreset">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h13l3 3v15H4zM7 3v6h9V3M7 21v-8h10v8" /></svg>
+      </button>
       <button v-if="editing" type="button" class="subgrid-icon-button" aria-label="Configure inputs and outputs"
         title="Configure IO and control surface" :aria-pressed="subgridConfig" @click="subgridConfig = !subgridConfig">
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1741,7 +1780,6 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 12h16M12 4v16" /></svg>
       </button>
     </div>
-    <p v-if="openSubgrid && presetMessage" role="status">{{ presetMessage }}</p>
     <template v-for="item in layout.items" :key="item.id">
       <GrooveGrid v-if="item.type === 'sub-grid' && audioGraph?.getInput(item.id) && audioGraph?.getOutput(item.id)"
         v-show="openSubgridId === item.id" :layout="item.settings.layout" :root-layout="rootLayout ?? layout" :bank-id="`${bankId}/${item.id}`"
@@ -1790,16 +1828,31 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
       </form>
     </SettingsDialog>
 
-    <SettingsDialog v-if="addPosition" title="Add control" @close="addPosition = null">
-      <p class="control-picker-hint">Choose a control to add to your grid.</p>
+    <SettingsDialog v-if="addPosition" :title="presetPickerOpen ? 'Add SubGrid preset' : 'Add control'" @close="addPosition = null">
+      <p class="control-picker-hint">{{ presetPickerOpen ? 'Choose a SubGrid preset to add.' : 'Choose a control to add to your grid.' }}</p>
       <p v-if="message" class="grid-message" role="alert">{{ message }}</p>
-      <div class="control-picker">
+      <template v-if="presetPickerOpen">
+      <PresetFilters v-model:search="presetSearch" v-model:category="presetCategory"
+        v-model:sort="presetSort" v-model:direction="presetDirection" />
+      <div class="control-picker preset-picker-list">
+        <button type="button" class="control-picker-button" @click="presetPickerOpen = false">Back</button>
+        <button v-for="entry in visibleSubgridPresets" :key="`${entry.source}:${entry.preset.id}`"
+          type="button" class="control-picker-button" @click="addSubgridPreset(entry.preset)">
+          <span><strong>{{ entry.name }}</strong><small>{{ entry.selected ? 'Selected · ' : '' }}{{ entry.source === 'factory' ? 'Factory' : 'User' }}</small></span>
+        </button>
+        <p v-if="factoryPresetsLoading" role="status">Loading factory presets…</p>
+        <p v-if="factoryPresetsError" role="alert">{{ factoryPresetsError }}</p>
+        <button v-if="factoryPresetsError" type="button" class="control-picker-button" @click="openPresetPicker">Retry factory presets</button>
+        <p v-if="!factoryPresetsLoading && !factoryPresetsError && !visibleSubgridPresets.length">No matching SubGrid presets.</p>
+      </div>
+      </template>
+      <div v-else class="control-picker">
         <button v-if="subGridClipboard" type="button" class="control-picker-button" @click="pasteSubGrid">
           <span><strong>Paste SubGrid</strong><small>{{ subGridClipboard.title }}</small></span>
         </button>
-        <button v-for="preset in presetStore?.presets.value.filter((entry) => entry.kind === 'subgrid') ?? []"
-          :key="preset.id" type="button" class="control-picker-button" @click="addSubgridPreset(preset)">
-          <span><strong>SubGrid preset</strong><small>{{ preset.name }}</small></span>
+        <button v-if="presetStore" type="button" class="control-picker-button" @click="openPresetPicker">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h11v11H3zM3 9.5h11M8.5 4v11M18 13v8M14 17h8" /></svg>
+          <span><strong>Add preset</strong><small>Personal and factory SubGrids</small></span>
         </button>
         <button v-for="control in controlTypes" :key="control.type" type="button" class="control-picker-button"
           @click="chooseControlType(control.type)">

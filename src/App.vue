@@ -8,6 +8,7 @@ import SettingsDialog from './components/UI/SettingsDialog.vue'
 import TempoDialog from './components/TempoDialog.vue'
 import NumericSetting from './components/UI/NumericSetting.vue'
 import ToolBar from './components/ToolBar.vue'
+import PresetFilters from './components/PresetFilters.vue'
 import { gridScopes, MAX_GRID_COLUMNS, MAX_GRID_ROWS, type GridLayout, type ToolMode, type RepeatDivision } from './grid'
 import { loadDefaultProject } from './defaultProject'
 import { DEFAULT_INFO_SCROLL_SPEED, isSavedProject, migrateSavedProject, type Bank } from './project'
@@ -23,7 +24,7 @@ import { isBeta } from './appChannel'
 import { registerSW } from 'virtual:pwa-register'
 import { cloneLayout, copyBankAsSubGrid, type SubGridClipboard } from './subGridClipboard'
 import { controlUpdateTimingKey, createControlUpdateTiming, DEFAULT_CONTROL_UPDATE_INTERVAL, type ControlUpdateInterval } from './controlUpdate'
-import { createBankPreset, createSubgridPreset, exportGridPreset, gridPresetKey, importGridPreset, insertSubgridPreset, type GridPreset } from './gridPresets'
+import { createBankPreset, createSubgridPreset, exportGridPreset, gridPresetKey, importGridPreset, insertSubgridPreset, loadFactoryGridPreset, matchesPresetFilter, saveNamedGridPreset, sortPresetEntries, type GridPreset, type PresetCategory, type PresetSort, type PresetSortDirection } from './gridPresets'
 
 function createLayout(): GridLayout {
   return { columns: 4, rows: 4, items: [], connections: [] }
@@ -279,17 +280,50 @@ const subGridClipboard = ref<SubGridClipboard | null>(null)
 const bankCopyMessage = ref('')
 const removeBankOpen = ref(false)
 const importedBanks = ref<Bank[] | null>(null)
+const addBankDialog = ref<'choices' | 'presets' | null>(null)
+const bankPresetSearch = ref('')
+const bankPresetCategory = ref<PresetCategory>('all')
+const bankPresetSort = ref<PresetSort>('name')
+const bankPresetDirection = ref<PresetSortDirection>('asc')
+const factoryBankPresets = ref<GridPreset[]>([])
+const factoryBanksLoading = ref(false)
+const factoryBanksError = ref('')
+let factoryBankRequest = 0
 const presetInput = ref<HTMLInputElement | null>(null)
 const presetsOpen = ref(false)
 const presets = ref<GridPreset[]>([])
 const presetsReady = ref(false)
 const presetError = ref('')
 const presetBusy = ref(false)
+const presetDraft = ref<GridPreset | null>(null)
+const presetName = ref('')
+const presetSaveError = ref('')
+const presetSaving = ref(false)
+const presetNotice = ref('')
+const presetSearch = ref('')
+const presetCategory = ref<PresetCategory>('all')
+const presetSort = ref<PresetSort>('name')
+const presetDirection = ref<PresetSortDirection>('asc')
+const pendingFactoryPreset = ref<GridPreset | null>(null)
 const factoryFiles = import.meta.glob('../presets/*.zip', { query: '?url', import: 'default' }) as Record<string, () => Promise<string>>
 const factoryPresets = Object.entries(factoryFiles).map(([path, load]) => ({
   name: path.split('/').pop()!.replace(/\.zip$/i, ''),
   load,
 }))
+const visiblePresets = computed(() => sortPresetEntries([
+  ...presets.value.filter((preset) => matchesPresetFilter(preset.name, presetSearch.value, presetCategory.value, preset.categoryName))
+    .map((preset) => ({ source: 'user' as const, name: preset.name, preset })),
+  ...factoryPresets.filter((preset) => matchesPresetFilter(preset.name, presetSearch.value, presetCategory.value))
+    .map((preset) => ({ source: 'factory' as const, name: preset.name, preset })),
+], presetSort.value, presetDirection.value))
+const visibleBankPresets = computed(() => sortPresetEntries([
+  ...presets.value.filter((preset) => preset.kind === 'bank' &&
+    matchesPresetFilter(preset.name, bankPresetSearch.value, bankPresetCategory.value, preset.categoryName))
+    .map((preset) => ({ source: 'user' as const, name: preset.name, preset })),
+  ...factoryBankPresets.value.filter((preset) =>
+    matchesPresetFilter(preset.name, bankPresetSearch.value, bankPresetCategory.value, preset.categoryName))
+    .map((preset) => ({ source: 'factory' as const, name: preset.name, preset })),
+], bankPresetSort.value, bankPresetDirection.value))
 let presetQueue = Promise.resolve()
 
 async function initializePresets() {
@@ -314,26 +348,56 @@ async function updatePresets(update: (current: GridPreset[]) => GridPreset[]) {
 
 provide(gridPresetKey, {
   presets,
-  async saveSubgrid(item, scope) {
-    const preset = createSubgridPreset(item, scope)
-    await updatePresets((current) => [...current, preset])
+  pendingFactoryPreset,
+  saveSubgrid(item, scope) {
+    try {
+      openPresetSave(createSubgridPreset(item, scope))
+    } catch (error) {
+      presetNotice.value = `Could not prepare preset: ${error instanceof Error ? error.message : String(error)}`
+    }
   },
   insertSubgrid: insertSubgridPreset,
+  async loadFactorySubgrids() {
+    const loaded = await Promise.all(factoryPresets.map(async (preset) => ({
+      ...await loadFactoryGridPreset(preset.load), name: preset.name, categoryName: preset.name,
+    })))
+    return loaded.filter((preset) => preset.kind === 'subgrid')
+  },
 })
 
-async function saveBankPreset() {
+function openPresetSave(preset: GridPreset) {
+  presetName.value = preset.name
+  presetSaveError.value = ''
+  presetDraft.value = preset
+}
+
+function saveBankPreset() {
   if (!bankSettings.value) return
   try {
-    const preset = createBankPreset(bankSettings.value)
-    await updatePresets((current) => [...current, preset])
-    bankCopyMessage.value = 'Bank saved to the preset library.'
+    openPresetSave(createBankPreset(bankSettings.value))
   } catch (error) {
     bankCopyMessage.value = `Could not save preset: ${error instanceof Error ? error.message : String(error)}`
   }
 }
 
-async function addPresetFile(blob: Blob) {
-  const preset = await importGridPreset(blob)
+async function savePreset() {
+  const preset = presetDraft.value
+  if (!preset || presetSaving.value) return
+  presetSaving.value = true
+  presetSaveError.value = ''
+  try {
+    await updatePresets((current) => saveNamedGridPreset(current, preset, presetName.value))
+    presetNotice.value = `Preset "${presetName.value.trim()}" saved.`
+    presetDraft.value = null
+  } catch (error) {
+    presetSaveError.value = `Could not save preset: ${error instanceof Error ? error.message : String(error)}`
+  } finally {
+    presetSaving.value = false
+  }
+}
+
+async function addPresetFile(file: File) {
+  const preset = { ...await importGridPreset(file), categoryName: file.name }
   await updatePresets((current) => [...current, preset])
 }
 
@@ -354,18 +418,32 @@ async function loadPresetFile(event: Event) {
   }
 }
 
-async function loadFactoryPreset(load: () => Promise<string>) {
+async function loadFactoryPreset(factory: (typeof factoryPresets)[number], destination: 'project' | 'library') {
   presetBusy.value = true
   presetError.value = ''
   try {
-    const response = await fetch(await load())
-    if (!response.ok) throw new Error(`Download failed (${response.status}).`)
-    await addPresetFile(await response.blob())
+    const preset = { ...await loadFactoryGridPreset(factory.load), name: factory.name, categoryName: factory.name }
+    if (destination === 'library') {
+      await updatePresets((current) => saveNamedGridPreset(current, preset, preset.name))
+      presetNotice.value = `Preset "${preset.name}" added to your library.`
+    } else if (preset.kind === 'bank') {
+      addImportedBank(preset.project.banks[0]!)
+      presetsOpen.value = false
+    } else {
+      prepareSubgridPreset(preset)
+    }
   } catch (error) {
     presetError.value = `Factory preset could not be loaded: ${error instanceof Error ? error.message : String(error)}`
   } finally {
     presetBusy.value = false
   }
+}
+
+function prepareSubgridPreset(preset: GridPreset) {
+  pendingFactoryPreset.value = preset
+  tool.value = 'edit'
+  presetsOpen.value = false
+  presetNotice.value = `Choose an empty cell, then Add preset, to place "${preset.name}".`
 }
 
 async function downloadPreset(preset: GridPreset) {
@@ -375,7 +453,7 @@ async function downloadPreset(preset: GridPreset) {
     const url = URL.createObjectURL(await exportGridPreset(preset))
     const link = document.createElement('a')
     link.href = url
-    link.download = `${preset.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'preset'}.zip`
+    link.download = `${(preset.categoryName ?? preset.name).replace(/\.zip$/i, '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'preset'}.zip`
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 60000)
   } catch (error) {
@@ -435,6 +513,24 @@ function editBank(bank?: Bank) {
   }
   bankSettingsId.value = bank.id
   bankCopyMessage.value = ''
+}
+
+async function openBankPresetPicker() {
+  const request = ++factoryBankRequest
+  addBankDialog.value = 'presets'
+  factoryBanksLoading.value = true
+  factoryBanksError.value = ''
+  const results = await Promise.allSettled(factoryPresets.map(async (factory) => ({
+    ...await loadFactoryGridPreset(factory.load), name: factory.name, categoryName: factory.name,
+  })))
+  if (request !== factoryBankRequest) return
+  factoryBankPresets.value = results.flatMap((result) =>
+    result.status === 'fulfilled' && result.value.kind === 'bank' ? [result.value] : [])
+  const failures = results.flatMap((result, index) => result.status === 'rejected'
+    ? [`${factoryPresets[index]!.name}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`]
+    : [])
+  if (failures.length) factoryBanksError.value = `Some factory presets could not be loaded: ${failures.join('; ')}`
+  factoryBanksLoading.value = false
 }
 
 function copyBank() {
@@ -539,6 +635,7 @@ async function loadProject(event: Event) {
     bankSettingsId.value = null
     banks.value = project.banks
     subGridClipboard.value = null
+    pendingFactoryPreset.value = null
     selectedBankId.value = project.selectedBankId
     bpm.value = project.bpm
     controlUpdateInterval.value = project.controlUpdateInterval ?? DEFAULT_CONTROL_UPDATE_INTERVAL
@@ -618,6 +715,7 @@ async function newProject() {
     bankSettingsId.value = null
     banks.value = project.banks
     subGridClipboard.value = null
+    pendingFactoryPreset.value = null
     selectedBankId.value = project.selectedBankId
     bpm.value = project.bpm
     controlUpdateInterval.value = project.controlUpdateInterval ?? DEFAULT_CONTROL_UPDATE_INTERVAL
@@ -740,8 +838,7 @@ onUnmounted(() => {
               {{ fullScreen ? 'Exit full screen' : 'Enter full screen' }}
             </button>
             <p>Bank</p>
-            <button type="button" @click="editBank(); menuOpen = false">Add empty bank</button>
-            <button type="button" :disabled="busy" @click="bankInput?.click(); menuOpen = false">Add bank from file</button>
+            <button type="button" :disabled="busy" @click="addBankDialog = 'choices'; menuOpen = false">Add Bank</button>
             <button type="button" :disabled="banks.length <= 1" @click="removeBankOpen = true; menuOpen = false">Remove current bank</button>
             <button type="button" @click="editBank(selectedBank); menuOpen = false">Bank settings</button>
             <button type="button" @click="gridSettingsOpen = true; menuOpen = false">Grid settings</button>
@@ -775,6 +872,10 @@ onUnmounted(() => {
     <div v-if="projectError" class="storage-error" role="alert">
       {{ projectError }}
       <button type="button" @click="projectError = ''">Dismiss</button>
+    </div>
+    <div v-if="presetNotice" class="storage-error" role="status">
+      {{ presetNotice }}
+      <button type="button" @click="presetNotice = ''">Dismiss</button>
     </div>
 
     <section class="banks" aria-label="Banks">
@@ -826,6 +927,46 @@ onUnmounted(() => {
     </section>
     <SampleAssetsDialog v-if="assetsOpen" @close="assetsOpen = false" />
     <AboutDialog v-if="aboutOpen" :version="version" @close="aboutOpen = false" />
+    <SettingsDialog v-if="addBankDialog" :title="addBankDialog === 'choices' ? 'Add Bank' : 'Add bank from preset'" @close="addBankDialog = null">
+      <template v-if="addBankDialog === 'choices'">
+        <p class="control-picker-hint">Choose how to add a bank.</p>
+        <div class="control-picker bank-source-choices">
+          <button type="button" class="control-picker-button" @click="addBankDialog = null; editBank()">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h11v11H3zM3 9.5h11M8.5 4v11M18 13v8M14 17h8" /></svg>
+            <span><strong>Blank</strong><small>Start with an empty bank</small></span>
+          </button>
+          <button type="button" class="control-picker-button" @click="openBankPresetPicker">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h12l4 4v14H4zM8 3v6h8V3M8 16h8M12 12v8" /></svg>
+            <span><strong>From preset</strong><small>Choose a personal or factory bank</small></span>
+          </button>
+          <button type="button" class="control-picker-button" :disabled="busy" @click="bankInput?.click(); addBankDialog = null">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h6l2 2h8v11H4zM12 16V10M9 13l3-3 3 3" /></svg>
+            <span><strong>From file</strong><small>Import a bank or project archive</small></span>
+          </button>
+        </div>
+      </template>
+      <template v-else>
+        <PresetFilters v-model:search="bankPresetSearch" v-model:category="bankPresetCategory"
+          v-model:sort="bankPresetSort" v-model:direction="bankPresetDirection" />
+        <p v-if="!presetsReady" role="alert">{{ presetError || 'Personal presets are still loading.' }}</p>
+        <p v-if="factoryBanksLoading" role="status">Loading factory presets…</p>
+        <p v-if="factoryBanksError" role="alert">{{ factoryBanksError }}</p>
+        <div class="settings-actions">
+          <button type="button" @click="addBankDialog = 'choices'">Back</button>
+          <button v-if="factoryBanksError" type="button" :disabled="factoryBanksLoading" @click="openBankPresetPicker">Retry factory presets</button>
+        </div>
+        <p v-if="!factoryBanksLoading && !visibleBankPresets.length">No matching bank presets.</p>
+        <div class="preset-list">
+          <div v-for="entry in visibleBankPresets" :key="`${entry.source}:${entry.preset.id}`" class="preset-row">
+            <div class="preset-info"><strong>{{ entry.name }}</strong><small>{{ entry.source === 'factory' ? 'Factory' : 'User' }}</small></div>
+            <button type="button" class="preset-icon-button" :aria-label="`Add ${entry.name} bank`" title="Add bank"
+              @click="addImportedBank(entry.preset.project.banks[0]!); addBankDialog = null">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16" /></svg>
+            </button>
+          </div>
+        </div>
+      </template>
+    </SettingsDialog>
     <SettingsDialog v-if="bankSettings" title="Bank settings" @close="closeBankSettings">
       <form class="settings-form bank-form" @submit.prevent="closeBankSettings">
         <label>Title <input :value="bankSettings.title" required maxlength="80" @input="updateBankText($event, 'title')" @blur="updateBankText($event, 'title', true)"></label>
@@ -839,26 +980,63 @@ onUnmounted(() => {
       </form>
     </SettingsDialog>
     <SettingsDialog v-if="presetsOpen" title="Preset library" @close="presetsOpen = false">
+      <template #header-actions>
+        <button type="button" class="preset-icon-button" :disabled="!presetsReady || presetBusy"
+          aria-label="Import preset ZIP" title="Import preset ZIP" @click="presetInput?.click()">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M4 17v3h16v-3" /></svg>
+        </button>
+      </template>
       <p>Personal presets are stored in this browser and are available across projects.</p>
       <p v-if="presetError" role="alert">{{ presetError }}</p>
-      <button type="button" :disabled="!presetsReady || presetBusy" @click="presetInput?.click()">Import preset ZIP</button>
-      <h3>Personal presets</h3>
-      <p v-if="!presets.length">No personal presets yet.</p>
-      <div v-for="preset in presets" :key="preset.id">
-        <strong>{{ preset.name }}</strong> ({{ preset.kind === 'bank' ? 'Bank' : 'SubGrid' }})
-        <div class="settings-actions">
-          <button v-if="preset.kind === 'bank'" type="button" @click="addImportedBank(preset.project.banks[0]!); presetsOpen = false">Add bank</button>
-          <span v-else>Choose this preset from Add control in edit mode.</span>
-          <button type="button" :disabled="presetBusy" @click="downloadPreset(preset)">Export ZIP</button>
-          <button type="button" :disabled="presetBusy" @click="deletePreset(preset)">Delete</button>
+      <PresetFilters v-model:search="presetSearch" v-model:category="presetCategory"
+        v-model:sort="presetSort" v-model:direction="presetDirection" />
+      <p v-if="!visiblePresets.length">No matching presets.</p>
+      <div class="preset-list">
+        <div v-for="entry in visiblePresets" :key="`${entry.source}:${entry.source === 'user' ? entry.preset.id : entry.name}`" class="preset-row">
+          <div class="preset-info"><strong>{{ entry.name }}</strong>
+            <small v-if="entry.source === 'user'">User · {{ entry.preset.kind === 'bank' ? 'Bank' : 'SubGrid' }}</small>
+            <small v-else>Factory</small>
+          </div>
+          <div class="preset-actions">
+            <template v-if="entry.source === 'user'">
+              <button type="button" class="preset-icon-button" :disabled="presetBusy" :aria-label="`Delete ${entry.name}`"
+                title="Delete preset" @click="deletePreset(entry.preset)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M7 6l1 14h8l1-14M10 10v7M14 10v7" /></svg>
+              </button>
+              <button type="button" class="preset-icon-button" :disabled="presetBusy" :aria-label="`Export ${entry.name} as ZIP`"
+                title="Export ZIP" @click="downloadPreset(entry.preset)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 11l4 4 4-4M4 17v3h16v-3" /></svg>
+              </button>
+              <button type="button" class="preset-icon-button" :aria-label="`Add ${entry.name} to project`"
+                :title="entry.preset.kind === 'bank' ? 'Add bank' : 'Add SubGrid'"
+                @click="entry.preset.kind === 'bank' ? (addImportedBank(entry.preset.project.banks[0]!), presetsOpen = false) : prepareSubgridPreset(entry.preset)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16" /></svg>
+              </button>
+            </template>
+            <template v-else>
+              <button type="button" class="preset-icon-button" :disabled="!presetsReady || presetBusy"
+                :aria-label="`Duplicate ${entry.name} to library`" title="Duplicate to library" @click="loadFactoryPreset(entry.preset, 'library')">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h12v12H8zM4 16V4h12M14 11v6M11 14h6" /></svg>
+              </button>
+              <button type="button" class="preset-icon-button" :disabled="presetBusy"
+                :aria-label="`Add ${entry.name} to project`" title="Add to project" @click="loadFactoryPreset(entry.preset, 'project')">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16" /></svg>
+              </button>
+            </template>
+          </div>
         </div>
       </div>
-      <h3>Factory presets</h3>
-      <p v-if="!factoryPresets.length">No factory presets are available.</p>
-      <div v-for="preset in factoryPresets" :key="preset.name" class="settings-actions">
-        <span>{{ preset.name }}</span>
-        <button type="button" :disabled="!presetsReady || presetBusy" @click="loadFactoryPreset(preset.load)">Add to library</button>
-      </div>
+    </SettingsDialog>
+    <SettingsDialog v-if="presetDraft" title="Save preset" @close="!presetSaving && (presetDraft = null)">
+      <form class="settings-form" @submit.prevent="savePreset">
+        <label>Preset name <input v-model="presetName" required maxlength="80" autofocus></label>
+        <p>Saving replaces any personal preset with the same name, ignoring case.</p>
+        <p v-if="presetSaveError" role="alert">{{ presetSaveError }}</p>
+        <div class="settings-actions">
+          <button type="submit" :disabled="presetSaving">Save</button>
+          <button type="button" :disabled="presetSaving" @click="presetDraft = null">Cancel</button>
+        </div>
+      </form>
     </SettingsDialog>
     <SettingsDialog v-if="removeBankOpen" title="Remove bank" @close="removeBankOpen = false">
       <p>Remove {{ selectedBank.title }} and its controls?</p>

@@ -4,7 +4,7 @@
 
 A bank is a named, coloured workspace containing its own grid layout and controls. Select a bank by clicking its tab. Bank settings can change its title, icon, colour, row count, and column count.
 
-Long-press or right-click a bank tab to open its settings. The menu also provides explicit actions to add an empty bank, import a bank, and remove the current bank. At least one bank is always retained.
+Long-press or right-click a bank tab to open its settings. Choose **Add Bank** from the menu to create a blank bank, add a personal or factory bank preset, or import a bank from a file. The menu can also remove the current bank. At least one bank is always retained.
 
 ![Bank tabs and grid workspace](./images/bank-workspace.png)
 
@@ -54,9 +54,11 @@ Banks can be imported from JSON, ZIP, or GPZ files. A project archive may contai
 
 ## Presets
 
-Save a bank from its bank settings, or open a SubGrid in edit mode and choose **Save preset**. Presets include nested grids, wiring, exposed ports, and referenced samples; loops are disarmed. A preset cannot contain loop references outside the saved grid.
+Save a bank from its bank settings, or open a SubGrid in edit mode and choose the **Save preset** icon. Choose a name when saving; an existing personal preset with the same name is replaced, regardless of type or letter case. Presets include nested grids, wiring, exposed ports, and referenced samples; loops are disarmed. A preset cannot contain loop references outside the saved grid.
 
-Open **Preset library** from the menu to add a saved bank, export or import a preset ZIP, delete a personal preset, or add a factory preset to the library. Personal presets are stored in this browser independently of projects. To insert a SubGrid preset, select an empty cell in edit mode and choose it under **Add control**. It needs enough free space for its saved size.
+Open **Preset library** from the menu to add a preset to the project, export or import a preset ZIP, delete a personal preset, or duplicate a factory preset to the library. Adding a factory preset to the project does not add it to your personal library. Personal presets are stored in this browser independently of projects. To insert a personal or factory SubGrid preset, select an empty cell in edit mode and choose **Add preset**. It needs enough free space for its saved size.
+
+Use the search, category and sort controls to find presets. Names beginning with `FX-` are Effects, names beginning with `INST-` are Instruments, and all others are Other. Imported and factory presets use the ZIP filename; presets saved in the app use their preset name. Prefixes are case-insensitive.
 
 Factory presets are ZIP files supplied in the repository's `presets` directory at build time; adding one to your library may require an internet connection.
 

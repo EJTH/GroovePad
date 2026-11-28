@@ -84,7 +84,7 @@ function validInstrument(settings: Record<string, unknown>): boolean {
         within(params.filterAmount, 0, 1) && validEnvelope(params.filterEnvelope)
     case '808':
     case '909':
-      return oneOf(params.drum, ['kick', 'snare', 'closed-hat', 'open-hat', 'rim', 'tom']) &&
+      return oneOf(params.drum, ['kick', 'snare', 'clap', 'closed-hat', 'open-hat', 'rim', 'tom']) &&
         within(params.pitch, 50, 300) && within(params.tonality, 0, 1) && within(params.tone, 0, 1)
     default: return false
   }

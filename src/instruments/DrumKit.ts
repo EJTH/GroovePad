@@ -14,6 +14,7 @@ interface NoiseLayer {
 type DrumVoice =
   | { kind: 'kick'; membrane: Tone.MembraneSynth; click?: NoiseLayer }
   | { kind: 'snare'; body: Tone.Synth; noise: NoiseLayer }
+  | { kind: 'clap'; bursts: { layer: NoiseLayer; offset: number; gain: number; duration: number }[] }
   | { kind: 'hat'; synth: Tone.MetalSynth }
   | { kind: 'rim'; body: Tone.Synth; noise: NoiseLayer }
   | { kind: 'tom'; membrane: Tone.MembraneSynth }
@@ -101,6 +102,11 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
         this.voice.body.triggerAttackRelease(Math.max(80, 180 * pitchScale * (this.type === '909' ? 1.1 : 1)), hit(0.16), now, level)
         const noiseLevel = Math.min(1, level * (1 - this.params.tonality) * (this.type === '909' ? 1.25 : 1))
         if (noiseLevel > 0) this.voice.noise.synth.triggerAttackRelease(hit(0.2), now, noiseLevel)
+        break
+      case 'clap':
+        for (const burst of this.voice.bursts) {
+          burst.layer.synth.triggerAttackRelease(hit(burst.duration), now + burst.offset, level * burst.gain)
+        }
         break
       case 'hat':
         this.voice.synth.triggerAttackRelease(Math.max(100, 250 * pitchScale),
@@ -248,6 +254,19 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
         this.envelopes = [body.envelope, noise.synth.envelope]
         return { kind: 'snare', body, noise }
       }
+      case 'clap': {
+        const bursts = [
+          { offset: 0, gain: 1, duration: 0.035 },
+          { offset: 0.012, gain: 0.8, duration: 0.035 },
+          { offset: 0.026, gain: 0.65, duration: 0.04 },
+          { offset: 0.045, gain: 0.5, duration: 0.12 },
+        ].map((burst) => ({
+          ...burst,
+          layer: this.createNoiseLayer(0.35, 'bandpass', 3500, envelope),
+        }))
+        this.envelopes = bursts.map(({ layer }) => layer.synth.envelope)
+        return { kind: 'clap', bursts }
+      }
       case 'closed-hat':
       case 'open-hat': {
         const synth = new Tone.MetalSynth({
@@ -320,6 +339,9 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
         voice.body.dispose()
         this.disposeNoiseLayer(voice.noise)
         break
+      case 'clap':
+        for (const burst of voice.bursts) this.disposeNoiseLayer(burst.layer)
+        break
       case 'hat':
         voice.synth.dispose()
         break
@@ -337,6 +359,10 @@ export class DrumKit<T extends DrumKitType> implements InstrumentInstance {
     const now = this.offlineContext?.immediate() ?? Tone.immediate()
     if (this.voice.kind === 'snare') {
       this.voice.noise.filter.frequency.setValueAtTime(2500 + this.params.tone * 6500, now)
+    } else if (this.voice.kind === 'clap') {
+      for (const burst of this.voice.bursts) {
+        burst.layer.filter.frequency.setValueAtTime(1500 + this.params.tone * 6000, now)
+      }
     } else if (this.voice.kind === 'rim') {
       this.voice.noise.filter.frequency.setValueAtTime(2000 + this.params.tone * 6000, now)
     } else if (this.voice.kind === 'hat') {

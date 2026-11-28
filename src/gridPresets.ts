@@ -10,20 +10,42 @@ import { cloneLayout } from './subGridClipboard'
 import { loadProjectFromFile, saveProjectToFile } from './saveManager'
 
 export type PresetKind = 'bank' | 'subgrid'
+export type PresetCategory = 'all' | 'fx' | 'inst' | 'other'
+export type PresetSort = 'name' | 'factory' | 'user'
+export type PresetSortDirection = 'asc' | 'desc'
 export interface GridPreset {
   id: string
   kind: PresetKind
   name: string
+  categoryName?: string
   project: SavedProject
 }
 
 export interface GridPresetStore {
   presets: Ref<GridPreset[]>
-  saveSubgrid: (item: Extract<GridItem, { type: 'sub-grid' }>, scope: string) => Promise<void>
+  pendingFactoryPreset: Ref<GridPreset | null>
+  saveSubgrid: (item: Extract<GridItem, { type: 'sub-grid' }>, scope: string) => void
   insertSubgrid: (preset: GridPreset, scope: string, id: string, x: number, y: number) => Extract<GridItem, { type: 'sub-grid' }>
+  loadFactorySubgrids: () => Promise<GridPreset[]>
 }
 
 export const gridPresetKey: InjectionKey<GridPresetStore> = Symbol('grid-presets')
+
+export function matchesPresetFilter(name: string, search: string, category: PresetCategory, categoryName = name): boolean {
+  const kind = /^fx-/i.test(categoryName) ? 'fx' : /^inst-/i.test(categoryName) ? 'inst' : 'other'
+  return (category === 'all' || category === kind) && name.toLowerCase().includes(search.trim().toLowerCase())
+}
+
+export function sortPresetEntries<T extends { name: string; source: 'factory' | 'user' }>(
+  entries: T[], sort: PresetSort, direction: PresetSortDirection,
+): T[] {
+  const sign = direction === 'asc' ? 1 : -1
+  return [...entries].sort((a, b) => {
+    const sourceOrder = sort === 'name' || a.source === b.source ? 0
+      : a.source === sort ? -1 : 1
+    return sign * (sourceOrder || a.name.localeCompare(b.name) || a.source.localeCompare(b.source))
+  })
+}
 
 function presetId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `preset-${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -70,12 +92,25 @@ export function createSubgridPreset(item: Extract<GridItem, { type: 'sub-grid' }
 export function isGridPreset(value: unknown): value is GridPreset {
   if (!value || typeof value !== 'object' || !('id' in value) || typeof value.id !== 'string' || !value.id ||
     !('name' in value) || typeof value.name !== 'string' || !value.name.trim() ||
+    ('categoryName' in value && (typeof value.categoryName !== 'string' || !value.categoryName)) ||
     !('kind' in value) || (value.kind !== 'bank' && value.kind !== 'subgrid') ||
     !('project' in value) || !isSavedProject(value.project) || value.project.banks.length !== 1) return false
   const bank = value.project.banks[0]!
   if (value.kind === 'subgrid' && (bank.layout.items.length !== 1 || bank.layout.items[0]?.type !== 'sub-grid' ||
     bank.layout.connections.length !== 0)) return false
   return isSelfContained(bank)
+}
+
+export function saveNamedGridPreset(existing: GridPreset[], preset: GridPreset, name: string): GridPreset[] {
+  const trimmed = name.trim()
+  if (!trimmed) throw new Error('Enter a preset name.')
+  const key = trimmed.toLowerCase()
+  const index = existing.findIndex((entry) => entry.name.trim().toLowerCase() === key)
+  const named = { ...preset, name: trimmed, ...(index >= 0 ? { id: existing[index]!.id } : {}) }
+  if (!isGridPreset(named)) throw new Error('Invalid preset.')
+  if (index < 0) return [...existing, named]
+  return existing.flatMap((entry, entryIndex) =>
+    entryIndex === index ? [named] : entry.name.trim().toLowerCase() === key ? [] : [entry])
 }
 
 export function insertSubgridPreset(preset: GridPreset, scope: string, id: string, x: number, y: number): Extract<GridItem, { type: 'sub-grid' }> {
@@ -91,12 +126,13 @@ export function insertSubgridPreset(preset: GridPreset, scope: string, id: strin
 
 export async function exportGridPreset(preset: GridPreset): Promise<Blob> {
   if (!isGridPreset(preset)) throw new Error('Invalid preset.')
-  return saveProjectToFile(preset.project, preset.kind)
+  return saveProjectToFile(preset.project, preset.kind, preset.name)
 }
 
 export async function importGridPreset(blob: Blob): Promise<GridPreset> {
   const reader = new ZipReader(new BlobReader(blob))
   let kind: unknown
+  let name: unknown
   try {
     const entries = await reader.getEntries()
     const manifests = entries.filter((entry) => entry.filename === 'manifest.json')
@@ -105,12 +141,20 @@ export async function importGridPreset(blob: Blob): Promise<GridPreset> {
     const manifest: unknown = JSON.parse(await entry.getData(new TextWriter(), { checkSignature: true }))
     if (!manifest || typeof manifest !== 'object' || !('presetKind' in manifest)) throw new Error('This is not a preset ZIP.')
     kind = manifest.presetKind
+    name = 'presetName' in manifest ? manifest.presetName : undefined
   } finally {
     await reader.close()
   }
   if (kind !== 'bank' && kind !== 'subgrid') throw new Error('Unsupported preset type.')
+  if (name !== undefined && (typeof name !== 'string' || !name.trim())) throw new Error('Invalid preset name.')
   const project = await loadProjectFromFile(blob)
-  const preset = { id: presetId(), kind, name: project.banks[0]?.title ?? '', project }
+  const preset = { id: presetId(), kind, name: typeof name === 'string' ? name.trim() : project.banks[0]?.title ?? '', project }
   if (!isGridPreset(preset)) throw new Error('Invalid or unsupported preset.')
   return preset
+}
+
+export async function loadFactoryGridPreset(load: () => Promise<string>): Promise<GridPreset> {
+  const response = await fetch(await load())
+  if (!response.ok) throw new Error(`Download failed (${response.status}).`)
+  return importGridPreset(await response.blob())
 }
