@@ -213,7 +213,9 @@ const selectedControl = computed(() => props.layout.items.find((item) => item.id
 const newControl = ref(false)
 const addPosition = ref<{ x: number; y: number } | null>(null)
 const wireFirst = ref<string | null>(null)
-const wireDrag = ref<{ pointerId: number; sourceId: string; x: number; y: number } | null>(null)
+type WireEnd = 'source' | 'target'
+const wireReplug = ref<{ id: string; end: WireEnd } | null>(null)
+const wireDrag = ref<{ pointerId: number; sourceId: string; x: number; y: number; startX: number; startY: number; replug?: { id: string; end: WireEnd } } | null>(null)
 const wirePair = ref<{ sourceId: string; targetId: string } | null>(null)
 const wireOutput = ref('')
 const wireInput = ref('')
@@ -636,19 +638,26 @@ function toggleMute(item: GridItem) {
 }
 const sourceItem = computed(() => props.layout.items.find((item) => item.id === wirePair.value?.sourceId))
 const targetItem = computed(() => props.layout.items.find((item) => item.id === wirePair.value?.targetId))
+const replugConnection = computed(() => props.layout.connections.find((connection) => connection.id === wireReplug.value?.id))
+const otherConnections = computed(() => props.layout.connections.filter((connection) => connection.id !== wireReplug.value?.id))
 const availableOutputs = computed(() => sourceItem.value && targetItem.value
-  ? outputs(sourceItem.value).filter((output) => availableInputs(output.id).length > 0) : [])
+  ? outputs(sourceItem.value).filter((output) =>
+    (!replugConnection.value || wireReplug.value?.end !== 'target' || output.id === replugConnection.value.sourceParameter) &&
+    availableInputs(output.id).length > 0) : [])
 const availableTargets = computed(() => availableInputs(wireOutput.value))
 
 function availableInputs(outputId: string) {
   const source = sourceItem.value
   const target = targetItem.value
-  if (!source || !target || createsCycle(props.layout.connections, source.id, target.id)) return []
-  return inputs(target).filter((input) => selectorConnectionsCompatible(props.layout.items, props.layout.connections,
+  const connections = otherConnections.value
+  if (!source || !target || createsCycle(connections, source.id, target.id)) return []
+  return inputs(target).filter((input) =>
+    (!replugConnection.value || wireReplug.value?.end !== 'source' || input.id === replugConnection.value.targetParameter) &&
+    selectorConnectionsCompatible(props.layout.items, connections,
     { id: '', sourceId: source.id, sourceParameter: outputId, targetId: target.id, targetParameter: input.id }) &&
-    selectorRoutingCompatible(props.rootLayout ?? props.layout, { layout: props.layout, connections: [...props.layout.connections,
+    selectorRoutingCompatible(props.rootLayout ?? props.layout, { layout: props.layout, connections: [...connections,
       { id: '', sourceId: source.id, sourceParameter: outputId, targetId: target.id, targetParameter: input.id }] }) &&
-    !props.layout.connections.some((connection) => connection.sourceId === source.id &&
+    !connections.some((connection) => connection.sourceId === source.id &&
       connection.sourceParameter === outputId && connection.targetId === target.id && connection.targetParameter === input.id))
 }
 const cells = computed(() => Array.from({ length: props.layout.columns * props.layout.rows }, (_, index) => ({
@@ -679,6 +688,7 @@ watch(() => props.wiring, (wiring) => {
     wireFirst.value = null
     wireDrag.value = null
     wirePair.value = null
+    wireReplug.value = null
     message.value = ''
   }
 })
@@ -686,7 +696,8 @@ watch(() => props.wiring, (wiring) => {
 watch(wireOutput, () => { wireInput.value = '' }, { flush: 'sync' })
 watch([wirePair, wireOutput, wireInput], ([pair, output, input]) => {
   wireDraft.value = pair && output && input
-    ? { id: '', sourceId: pair.sourceId, sourceParameter: output, targetId: pair.targetId, targetParameter: input }
+    ? { ...(wireReplug.value?.end === 'source' ? replugConnection.value : undefined),
+      id: replugConnection.value?.id ?? '', sourceId: pair.sourceId, sourceParameter: output, targetId: pair.targetId, targetParameter: input }
     : null
   message.value = ''
 }, { flush: 'sync' })
@@ -1020,7 +1031,7 @@ watch(routedPadSignalKeys, (keys) => {
   }
 }, { immediate: true, flush: 'sync' })
 
-function routeNote(sourceId: string, output: ParameterOutput, selectedOverride?: Connection | null) {
+function routeNote(sourceId: string, output: ParameterOutput, selectedOverride?: Connection | null, onlyConnectionId?: string) {
   output = { ...output, time: output.time ?? Tone.immediate() }
   const source = props.layout.items.find((entry) => entry.id === sourceId)
   if (!source) return
@@ -1028,13 +1039,15 @@ function routeNote(sourceId: string, output: ParameterOutput, selectedOverride?:
     ? selectedOverride === undefined ? selectedSelectorWire(modulationLayout.value.connections, source) : selectedOverride
     : undefined
   for (const port of props.ownerSettings?.exposedPorts ?? []) {
+    if (onlyConnectionId) continue
     if (port.kind === 'note' && port.direction === 'output' && port.itemId === sourceId && port.parameterId === output.parameter) {
       if (source.type === 'output-selector' && !(selected?.targetId === '' && selected.targetParameter === port.id)) continue
       emit('boundaryOutput', port.id, output)
     }
   }
   for (const connection of props.layout.connections) {
-    if (connection.sourceId !== sourceId || connection.sourceParameter !== output.parameter ||
+    if ((onlyConnectionId && connection.id !== onlyConnectionId) ||
+      connection.sourceId !== sourceId || connection.sourceParameter !== output.parameter ||
       (source.type === 'output-selector' && connection.id !== selected?.id)) continue
     const target = props.layout.items.find((entry) => entry.id === connection.targetId)
     const targetParameter = target && inputs(target).find((parameter) => parameter.id === connection.targetParameter)
@@ -1448,32 +1461,44 @@ function connectWire() {
   const source = sourceItem.value
   const target = targetItem.value
   const pending = wireDraft.value
+  const previous = replugConnection.value
+  const connections = otherConnections.value
   if (!target || !source || !pending || !wireOutput.value || !wireInput.value ||
-    !selectorConnectionsCompatible(props.layout.items, props.layout.connections,
-      { id: '', sourceId: source.id, sourceParameter: wireOutput.value, targetId: target.id, targetParameter: wireInput.value }) ||
-    createsCycle(props.layout.connections, source.id, target.id) ||
+    (wireReplug.value && !previous) ||
+    !selectorConnectionsCompatible(props.layout.items, connections, pending) ||
+    createsCycle(connections, source.id, target.id) ||
     !availableInputs(wireOutput.value).some((option) => option.id === wireInput.value)) {
     message.value = 'Choose a compatible source that does not create a cycle or duplicate wire.'
     return
   }
   let number = 1
   while (props.layout.connections.some((connection) => connection.id === `wire-${number}`)) number++
-  const connection = { ...pending, id: `wire-${number}` }
+  const connection = { ...pending, id: previous?.id ?? `wire-${number}` }
   try {
-    validateAudioRoutes(props.rootLayout ?? props.layout, { layout: props.layout, connections: [...props.layout.connections, connection] })
+    validateAudioRoutes(props.rootLayout ?? props.layout, { layout: props.layout, connections: [...connections, connection] })
   } catch (error) {
     if (!(error instanceof AudioRouteError)) throw error
     message.value = error.message
     return
   }
   if (connection.mappingMode === 'mod') setConnectionMappingMode(props.layout, connection, 'mod')
-  props.layout.connections.push(connection)
+  if (previous) {
+    const index = props.layout.connections.indexOf(previous)
+    removeWire(previous)
+    props.layout.connections.splice(index, 0, connection)
+  } else props.layout.connections.push(connection)
   wirePair.value = null
+  wireReplug.value = null
   message.value = ''
 }
 
 function selectWirePair(sourceId: string, targetId: string) {
   if (sourceId === targetId) {
+    if (wireReplug.value) {
+      wireReplug.value = null
+      message.value = 'A wire cannot connect a control to itself.'
+      return
+    }
     wireFirst.value = sourceId
     return
   }
@@ -1485,6 +1510,7 @@ function selectWirePair(sourceId: string, targetId: string) {
   const choices = availableOutputs.value
   if (!choices.length) {
     wirePair.value = null
+    wireReplug.value = null
     message.value = 'No compatible connection is available between these controls.'
   } else if (choices.length === 1) {
     const output = choices[0]!
@@ -1497,6 +1523,35 @@ function selectWirePair(sourceId: string, targetId: string) {
   }
 }
 
+function selectReplugTarget(targetId: string) {
+  const replug = wireReplug.value
+  const connection = replugConnection.value
+  if (!replug || !connection) {
+    wireReplug.value = null
+    message.value = 'The selected wire is no longer available.'
+    return
+  }
+  selectWirePair(replug.end === 'source' ? targetId : connection.sourceId,
+    replug.end === 'target' ? targetId : connection.targetId)
+}
+
+function socketPointerDown(event: PointerEvent, connection: Connection, end: WireEnd) {
+  if (event.button !== 0 || wireDrag.value || !grid.value) return
+  const target = event.currentTarget
+  if (!(target instanceof HTMLElement)) return
+  event.preventDefault()
+  event.stopPropagation()
+  target.setPointerCapture(event.pointerId)
+  const rect = grid.value.getBoundingClientRect()
+  const replug = { id: connection.id, end }
+  wireFirst.value = null
+  wireReplug.value = replug
+  message.value = ''
+  wireDrag.value = { pointerId: event.pointerId, sourceId: end === 'source' ? connection.targetId : connection.sourceId,
+    x: (event.clientX - rect.left) / rect.width * 100, y: (event.clientY - rect.top) / rect.height * 100,
+    startX: event.clientX, startY: event.clientY, replug }
+}
+
 function wirePointerDown(event: PointerEvent, item: GridItem) {
   if (event.button !== 0 || wireDrag.value) return
   const target = event.currentTarget
@@ -1505,7 +1560,8 @@ function wirePointerDown(event: PointerEvent, item: GridItem) {
   target.setPointerCapture(event.pointerId)
   const rect = grid.value.getBoundingClientRect()
   wireDrag.value = { pointerId: event.pointerId, sourceId: wireFirst.value ?? item.id,
-    x: (event.clientX - rect.left) / rect.width * 100, y: (event.clientY - rect.top) / rect.height * 100 }
+    x: (event.clientX - rect.left) / rect.width * 100, y: (event.clientY - rect.top) / rect.height * 100,
+    startX: event.clientX, startY: event.clientY }
 }
 
 function wirePointerMove(event: PointerEvent) {
@@ -1519,35 +1575,77 @@ function wirePointerEnd(event: PointerEvent, cancelled = false) {
   const drag = wireDrag.value
   if (!drag || drag.pointerId !== event.pointerId) return
   wireDrag.value = null
-  if (cancelled) return
+  if (cancelled) {
+    if (drag.replug) wireReplug.value = null
+    return
+  }
+  if (drag.replug && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return
   const element = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-wire-id]')
   const targetId = element instanceof HTMLElement && grid.value?.contains(element) ? element.dataset.wireId : undefined
-  if (targetId) selectWirePair(drag.sourceId, targetId)
+  if (drag.replug || wireReplug.value) {
+    if (targetId) selectReplugTarget(targetId)
+    else {
+      wireReplug.value = null
+      message.value = 'Drop the wire on a compatible control; the original connection was kept.'
+    }
+  } else if (targetId) selectWirePair(drag.sourceId, targetId)
 }
 
 function keyboardWire(item: GridItem) {
-  if (!wireFirst.value) wireFirst.value = item.id
+  if (wireReplug.value) selectReplugTarget(item.id)
+  else if (!wireFirst.value) wireFirst.value = item.id
   else selectWirePair(wireFirst.value, item.id)
 }
 
-function wireStartPosition(id: string) {
-  const item = props.layout.items.find((entry) => entry.id === id)!
+function selectSocket(connection: Connection, end: WireEnd) {
+  wireFirst.value = null
+  wireReplug.value = { id: connection.id, end }
+  message.value = ''
+}
+
+function cancelReplug() {
+  wireReplug.value = null
+  wirePair.value = null
+  message.value = ''
+}
+
+function removeSelectedWire() {
+  if (replugConnection.value) removeWire(replugConnection.value)
+  cancelReplug()
+}
+
+function socketPosition(connection: Connection, end: WireEnd) {
+  const itemId = end === 'source' ? connection.sourceId : connection.targetId
+  const item = props.layout.items.find((entry) => entry.id === itemId)!
+  const siblings = props.layout.connections.filter((wire) => (end === 'source' ? wire.sourceId : wire.targetId) === itemId)
+  const index = siblings.findIndex((wire) => wire.id === connection.id)
+  return { x: (item.x + item.width * (index + 1) / (siblings.length + 1)) / props.layout.columns * 100,
+    y: (item.y + item.height * (end === 'source' ? 0.88 : 0.12)) / props.layout.rows * 100 }
+}
+
+function wireStartPosition(drag: NonNullable<typeof wireDrag.value>) {
+  const connection = drag.replug && props.layout.connections.find((entry) => entry.id === drag.replug?.id)
+  if (connection && drag.replug) return socketPosition(connection, drag.replug.end === 'source' ? 'target' : 'source')
+  const item = props.layout.items.find((entry) => entry.id === drag.sourceId)!
   return { x: (item.x + item.width / 2) / props.layout.columns * 100,
     y: (item.y + item.height / 2) / props.layout.rows * 100 }
 }
 
+function wirePath(start: { x: number; y: number }, end: { x: number; y: number }) {
+  const sag = Math.min(20, 5 + Math.abs(end.x - start.x) * 0.2)
+  const bottom = Math.min(99, Math.max(start.y, end.y) + sag)
+  return `M ${start.x} ${start.y} C ${start.x} ${bottom}, ${end.x} ${bottom}, ${end.x} ${end.y}`
+}
+
 function removeWire(connection: Connection) {
-  const target = props.layout.items.find((item) => item.id === connection.targetId)
-  if (target?.type === 'output-selector' && connection.targetParameter === 'note') {
-    const prefix = `${connection.id}:`
-    for (const [key, note] of activeNotes) if (key.startsWith(prefix)) {
-      for (let i = 0; i < note.count; i++) routeNote(target.id, {
-        parameter: 'note', value: Number(key.slice(prefix.length)), on: false, velocity: note.velocity,
-      })
-    }
+  const prefix = `${connection.id}:`
+  for (const [key, note] of activeNotes) if (key.startsWith(prefix)) {
+    for (let i = 0; i < note.count; i++) routeNote(connection.sourceId, {
+      parameter: connection.sourceParameter, value: Number(key.slice(prefix.length)), on: false, velocity: note.velocity,
+    }, connection, connection.id)
   }
   props.layout.connections.splice(props.layout.connections.indexOf(connection), 1)
-  for (const key of activeNotes.keys()) if (key.startsWith(`${connection.id}:`)) activeNotes.delete(key)
+  for (const key of activeNotes.keys()) if (key.startsWith(prefix)) activeNotes.delete(key)
 }
 
 function connectionLabel(connection: Connection) {
@@ -1562,15 +1660,6 @@ function canSetModulationAmount(connection: Connection) {
   return source && target &&
     outputs(source).some((output) => output.id === connection.sourceParameter && output.kind === 'number') &&
     inputs(target).some((input) => input.id === connection.targetParameter && input.kind === 'number')
-}
-
-function wireLine(connection: Connection) {
-  const source = props.layout.items.find((item) => item.id === connection.sourceId)!
-  const target = props.layout.items.find((item) => item.id === connection.targetId)!
-  return { x1: (source.x + source.width / 2) / props.layout.columns * 100,
-    y1: (source.y + source.height / 2) / props.layout.rows * 100,
-    x2: (target.x + target.width / 2) / props.layout.columns * 100,
-    y2: (target.y + target.height / 2) / props.layout.rows * 100 }
 }
 
 function removeItem() {
@@ -1630,7 +1719,11 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
 <template>
   <div class="grid-editor">
     <p v-if="!openSubgrid && editing && !wiring" class="edit-hint">Tap + to add a control. Tap a control to edit it.</p>
-    <p v-if="!openSubgrid && wiring" class="edit-hint">{{ wireFirst ? 'Choose a destination control.' : 'Drag from a source to a destination, or tap each in order.' }}</p>
+    <p v-if="!openSubgrid && wiring" class="edit-hint">{{ wireReplug ? 'Choose a control for the selected wire end, or remove the wire.' : wireFirst ? 'Choose a destination control.' : 'Drag from a source to a destination, or tap each in order. Drag a socket to reconnect a wire.' }}</p>
+    <div v-if="!openSubgrid && wiring && wireReplug && !wirePair" class="wire-selection">
+      <button type="button" @click="removeSelectedWire">Remove selected wire</button>
+      <button type="button" @click="cancelReplug">Cancel</button>
+    </div>
     <p v-if="!openSubgrid && message && !selectedControl && !settingsOpen" class="grid-message" role="alert">{{ message }}</p>
     <p v-if="displayedAudioError" class="grid-message" role="alert">{{ displayedAudioError }}</p>
 
@@ -1642,9 +1735,22 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
         :style="{ gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${layout.rows}, minmax(0, 1fr))` }"
       >
         <svg v-if="wiring && (layout.connections.length || wireDrag)" class="wires" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          <line v-for="connection in layout.connections" :key="connection.id" v-bind="wireLine(connection)" vector-effect="non-scaling-stroke" />
-          <line v-if="wireDrag" :x1="wireStartPosition(wireDrag.sourceId).x" :y1="wireStartPosition(wireDrag.sourceId).y" :x2="wireDrag.x" :y2="wireDrag.y" vector-effect="non-scaling-stroke" />
+          <path v-for="connection in layout.connections.filter((wire) => wire.id !== wireDrag?.replug?.id)" :key="connection.id"
+            :d="wirePath(socketPosition(connection, 'source'), socketPosition(connection, 'target'))" vector-effect="non-scaling-stroke" />
+          <path v-if="wireDrag" :d="wirePath(wireStartPosition(wireDrag), wireDrag)" vector-effect="non-scaling-stroke" />
         </svg>
+        <template v-if="wiring" v-for="connection in layout.connections" :key="connection.id">
+          <button v-for="end in (['source', 'target'] as const)" :key="end" type="button" class="wire-socket"
+            :class="{ selected: wireReplug?.id === connection.id && wireReplug.end === end }"
+            :style="{ left: `${socketPosition(connection, end).x}%`, top: `${socketPosition(connection, end).y}%` }"
+            :data-wire-id="end === 'source' ? connection.sourceId : connection.targetId"
+            :aria-label="`Reconnect ${end} end of ${connectionLabel(connection)}`"
+            :title="`${connectionLabel(connection)} — ${end} end`"
+            @pointerdown="socketPointerDown($event, connection, end)" @pointermove="wirePointerMove"
+            @pointerup="wirePointerEnd($event)" @pointercancel="wirePointerEnd($event, true)"
+            @lostpointercapture="wirePointerEnd($event, true)"
+            @click="$event.detail === 0 && selectSocket(connection, end)" />
+        </template>
         <button
           v-for="cell in cells"
           :key="`${cell.x}-${cell.y}`"
@@ -1874,7 +1980,7 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
     <SequencedLoopSettingsPanel v-if="widgetEditorLoop && widgetEditor" :draft="widgetEditorLoop" :layout="layout" :banks="banks" :bank-id="bankId"
       editor-only :editor-clip-index="widgetEditor.index" :playhead-source="widgetEditorPlayheadSource"
       @update:editor-clip-index="widgetEditor.index = $event" @close-editor="widgetEditor = null" />
-    <SettingsDialog v-if="wirePair && sourceItem && targetItem" title="Connect controls" @close="wirePair = null; message = ''">
+    <SettingsDialog v-if="wirePair && sourceItem && targetItem" :title="wireReplug ? 'Reconnect wire' : 'Connect controls'" @close="cancelReplug">
       <form class="settings-form" @submit.prevent="connectWire">
         <p>{{ sourceItem.label }} → {{ targetItem.label }}</p>
         <label>Source output
@@ -1899,7 +2005,7 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
         <p v-if="!availableOutputs.length" class="grid-message">No compatible connection is available between these controls.</p>
         <p v-if="message" class="grid-message" role="alert">{{ message }}</p>
         <div class="settings-actions">
-          <button type="submit" :disabled="!wireInput">Connect</button>
+          <button type="submit" :disabled="!wireInput">{{ wireReplug ? 'Reconnect' : 'Connect' }}</button>
         </div>
       </form>
     </SettingsDialog>

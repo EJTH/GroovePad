@@ -748,10 +748,37 @@ button:focus-visible {
   pointer-events: none;
 }
 
-.wires line {
+.wires path {
+  fill: none;
   stroke: #b8d986;
-  stroke-width: 2;
-  stroke-dasharray: 4 3;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.wire-socket {
+  position: absolute;
+  z-index: 4;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border: 3px solid #b8d986;
+  border-radius: 50%;
+  background: #222c25;
+  touch-action: none;
+  cursor: grab;
+}
+
+.wire-socket.selected,
+.wire-socket:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.wire-selection {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
 .wire-control {
