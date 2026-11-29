@@ -2,6 +2,10 @@
 
 GroovePad is a highly customizable, modular, flexible and open-source music groovebox application that runs in your browser, smartphone, tablet or desktop. It is designed and intended for jamming and performing and as such doesnt feature an "arrangement" timeline, instead a session record feature lets you capture your jams directly to an audio file.
 
+[Try GrooveBox.io now!](https://groovebox.io)
+
+[Try GrooveBox.io Beta!](https://groovebox.io/beta)
+
 ## Brief list of features
 
 - 303, 808, 909 Synths (More and better synth models are planned)
@@ -14,29 +18,25 @@ GroovePad is a highly customizable, modular, flexible and open-source music groo
   - ADSR Envelope
   - Cuts: randomize cuts, play a specific cut - Automate or modulate selection
   - Editor with zoom for precise placement of start/stop/cut markers.
-
 - A fully modular grid where everything can be rearranged and resized with the following elements currently implemented and many more planned:
   - Instruments
   - Knobs, Faders and modwheel
   - LFOs and Envelopes. LFO control updates, waveform movement, and manual knob and mod-wheel input follow the project control update interval (default: 32nd notes), including when playback is stopped. Sequenced knob and mod-wheel values follow the same interval; audio-rate modulation remains continuous.
   - Arppegiator (More "MIDI" stuff will be added)
   - Pads, pad grids, piano rolls.
-  - A loop sequencer that can record notes and automation on any other compoenent! New note recordings are quantized (default: 1/32); existing notes are unchanged.
+  - A loop sequencer that can record notes and automation on any other compoenent!
+    - Intuitive loop sequence clip editor.
   - A simple to use grid system with an optional but powerful wire system that lets you route any value, note or signal for advanced synth modulation or even workflows.
   - SubGrid components that can be used to built reusable patches and workflows.
   - Tone.js exposed as building blocks.
+  - App local preset bank and downloadable factory presets.
 
 ## Planned features (Soon)
 Within 14 day I hope to have implemented the following features:
 - More and more refined synth models.
 - FX (Punch in, global send channels, wireing etc - ~70% done now!)
 - Planned FX: Beat repeat, Stutter, Reverb, Echo, Filters, EQ, Limiter, Bitcrush, Flanger, Pitch shift, spectral freeze, gain, tube amp and more!
-
-
-
-
-
-
+- More presets.
 
 
 # Installing for offline use
@@ -62,6 +62,10 @@ The official GroovePad.io app cannot be found on any "app store". The app is an 
 
 # Release Notes
 
+## 1.1.0
+- New sequence editor features: Drag start/end of notes to readjust, change quantization from editor.
+- Preset and factory preset system in place.
+- Lots of performance improvements, UX improvements.
 
 
 # Build & Development
