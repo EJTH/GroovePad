@@ -30,7 +30,11 @@ Recording scope controls whether events from the current bank or all banks are c
 
 The editor represents note rows and automation rows over the clip timeline. Notes store instrument, pitch, velocity, position, duration, and optional pitch bend. Automation stores source, parameter, value, position, and active state.
 
-Clips are bounded by bar length and the supported clip range. Quantisation can be off or set to 1/4, 1/8, 1/16, or 1/32.
+Drag a note's start or end handle across multiple grid cells in one gesture to resize it. Resizing snaps to the configured quantisation; moving the start preserves the note's end.
+
+Opening the editor fullscreen from control settings temporarily hides the settings dialog without saving or discarding changes. Exiting fullscreen restores the settings dialog.
+
+Clips are bounded by bar length and the supported clip range. The editor's **Q** button cycles the loop quantisation through 1/4, 1/8, 1/16, and 1/32. The grid and edit snapping update immediately without changing existing recorded timing.
 
 ![Loop sequencer and editor](./images/loop-sequencer.png)
 

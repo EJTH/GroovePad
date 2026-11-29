@@ -18,6 +18,7 @@ export interface GridPreset {
   kind: PresetKind
   name: string
   categoryName?: string
+  factoryName?: string
   project: SavedProject
 }
 
@@ -27,6 +28,7 @@ export interface GridPresetStore {
   saveSubgrid: (item: Extract<GridItem, { type: 'sub-grid' }>, scope: string) => void
   insertSubgrid: (preset: GridPreset, scope: string, id: string, x: number, y: number) => Extract<GridItem, { type: 'sub-grid' }>
   loadFactorySubgrids: () => Promise<GridPreset[]>
+  saveFactoryPreset: (preset: GridPreset) => Promise<void>
 }
 
 export const gridPresetKey: InjectionKey<GridPresetStore> = Symbol('grid-presets')
@@ -93,6 +95,7 @@ export function isGridPreset(value: unknown): value is GridPreset {
   if (!value || typeof value !== 'object' || !('id' in value) || typeof value.id !== 'string' || !value.id ||
     !('name' in value) || typeof value.name !== 'string' || !value.name.trim() ||
     ('categoryName' in value && (typeof value.categoryName !== 'string' || !value.categoryName)) ||
+    ('factoryName' in value && (typeof value.factoryName !== 'string' || !value.factoryName)) ||
     !('kind' in value) || (value.kind !== 'bank' && value.kind !== 'subgrid') ||
     !('project' in value) || !isSavedProject(value.project) || value.project.banks.length !== 1) return false
   const bank = value.project.banks[0]!

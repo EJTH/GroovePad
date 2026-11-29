@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch, type Ref } from 'vue'
-import type { LoopAutomation, LoopNote, LoopRow } from '../../grid'
+import { nextLoopQuantize, type LoopAutomation, type LoopNote, type LoopQuantize, type LoopRow } from '../../grid'
 import { rowKey as loopRowKey } from '../../loopRows'
 import { noteName } from '../../music'
 import SettingsDialog from '../UI/SettingsDialog.vue'
@@ -15,6 +15,7 @@ const props = defineProps<{
   instruments: Source[]
   sources: Source[]
   barLength: number
+  quantize: LoopQuantize
   bankId?: string
   clipIndex: number
   playhead?: number
@@ -25,11 +26,13 @@ const props = defineProps<{
   canPaste: boolean
   canClone: boolean
 }>()
-const emit = defineEmits<{ 'update:modelValue': [notes: LoopNote[]]; 'update:automation': [events: LoopAutomation[]];
-  'toggle-mute': [row: Row]; 'remove-row': [row: Row, all: boolean]; 'copy-row': [row: Row]; 'paste-row': []; 'clone-sequence': []; 'exit-fullscreen': [] }>()
+const emit = defineEmits<{ 'update:modelValue': [notes: LoopNote[]]; 'update:automation': [events: LoopAutomation[]]; 'update:quantize': [quantize: LoopQuantize];
+  'toggle-mute': [row: Row]; 'remove-row': [row: Row, all: boolean]; 'copy-row': [row: Row]; 'paste-row': []; 'clone-sequence': []; 'exit-fullscreen': [];
+  'fullscreen-change': [fullscreen: boolean] }>()
 const fallbackPlayheadSource = { position: toRef(props, 'playhead') }
-const stepLength = 0.25
 const stepWidth = ref(28)
+const stepLength = computed(() => 4 / Number(props.quantize.slice(2)))
+const stepsPerBar = computed(() => Number(props.quantize.slice(2)))
 const instrumentId = ref('')
 const pitch = ref(60)
 const extraRows = ref<{ bankId?: string; instrumentId: string; note: number }[]>([])
@@ -39,6 +42,8 @@ const menuOpen = ref(false)
 const addingRow = ref(false)
 const fullscreen = ref(false)
 const fullscreenButton = ref<HTMLButtonElement | null>(null)
+const timeline = ref<HTMLDivElement | null>(null)
+const noteDrag = ref<{ pointerId: number; index: number; edge: 'start' | 'end'; x: number; note: LoopNote } | null>(null)
 function showMenu(row: Row | null = null) {
   menuRow.value = row
   addingRow.value = false
@@ -52,10 +57,12 @@ function closeMenu() {
 async function toggleFullscreen() {
   if (!fullscreen.value) {
     fullscreen.value = true
+    emit('fullscreen-change', true)
     await nextTick()
     fullscreenButton.value?.focus()
   } else {
     fullscreen.value = false
+    emit('fullscreen-change', false)
     await nextTick()
     if (props.startFullscreen) emit('exit-fullscreen')
     else fullscreenButton.value?.focus()
@@ -100,10 +107,13 @@ function paste() {
   closeMenu()
 }
 function isMuted(row: Row) { return props.mutedRows.some((entry) => rowKey(entry) === rowKey(row)) }
-onBeforeUnmount(cancelPress)
+onBeforeUnmount(() => {
+  cancelPress()
+  if (fullscreen.value) emit('fullscreen-change', false)
+})
 const steps = computed(() => Number.isSafeInteger(props.barLength) && props.barLength >= 1 && props.barLength <= 64
-  ? props.barLength * 16 : 0)
-const length = computed(() => steps.value * stepLength)
+  ? props.barLength * Number(props.quantize.slice(2)) : 0)
+const length = computed(() => steps.value * stepLength.value)
 const rows = computed<Row[]>(() => {
   const result: Row[] = []
   for (const note of [...props.modelValue, ...extraRows.value]) {
@@ -119,7 +129,12 @@ const rows = computed<Row[]>(() => {
   for (const row of props.mutedRows) {
     if (!result.some((entry) => rowKey(entry) === rowKey(row))) result.push({ ...row })
   }
-  return result
+  const noteRows = result.filter((row): row is Extract<Row, { kind: 'note' }> => row.kind === 'note')
+    .sort((a, b) => a.note - b.note
+      || effectiveBank(a.bankId).localeCompare(effectiveBank(b.bankId))
+      || a.instrumentId.localeCompare(b.instrumentId))
+  const automationRows = result.filter((row): row is Extract<Row, { kind: 'automation' }> => row.kind === 'automation')
+  return [...noteRows, ...automationRows]
 })
 const selectedNote = computed(() => selected.value?.kind === 'note' ? props.modelValue[selected.value.index] : undefined)
 const selectedAutomation = computed(() => selected.value?.kind === 'automation' ? props.automation[selected.value.index] : undefined)
@@ -140,7 +155,7 @@ function sourceKey(bankId: string | undefined, id: string) { return JSON.stringi
 function source(id: string, bankId?: string) { return props.sources.find((item) => item.id === id && sameBank(item.bankId, bankId)) }
 function rowLabel(row: Row) {
   return row.kind === 'note'
-    ? `${source(row.instrumentId, row.bankId)?.label ?? `Missing source (${effectiveBank(row.bankId)} / ${row.instrumentId})`} · ${noteName(row.note)}`
+    ? `${row.note} · ${noteName(row.note)} · ${source(row.instrumentId, row.bankId)?.label ?? `Missing source (${effectiveBank(row.bankId)} / ${row.instrumentId})`}`
     : `${source(row.sourceId, row.bankId)?.label ?? `Missing control (${effectiveBank(row.bankId)} / ${row.sourceId})`} · ${row.parameter.replace(/^setting:(?:instrument-pad:[^:]+|[^:]+):/, '')}`
 }
 function rowColor(row: Row) {
@@ -150,26 +165,26 @@ function rowKey(row: Row) {
   return loopRowKey(row, props.bankId)
 }
 const indexedEvents = computed(() => {
-  const index = new Map<string, Map<number, { index: number; value: number }[]>>()
-  function add(row: Row, position: number, entry: { index: number; value: number }) {
+  const index = new Map<string, Map<number, { index: number; value: number; duration?: number }[]>>()
+  function add(row: Row, position: number, entry: { index: number; value: number; duration?: number }) {
     const key = rowKey(row)
     let cells = index.get(key)
     if (!cells) { cells = new Map(); index.set(key, cells) }
-    const step = Math.floor(position / stepLength)
+    const step = Math.floor(position / stepLength.value)
     const entries = cells.get(step) ?? []
     entries.push(entry)
     cells.set(step, entries)
   }
-  props.modelValue.forEach((note, i) => add({ kind: 'note', bankId: note.bankId, instrumentId: note.instrumentId, note: note.note }, note.position, { index: i, value: note.velocity }))
+  props.modelValue.forEach((note, i) => add({ kind: 'note', bankId: note.bankId, instrumentId: note.instrumentId, note: note.note }, note.position, { index: i, value: note.velocity, duration: note.duration }))
   props.automation.forEach((event, i) => add({ kind: 'automation', bankId: event.bankId, sourceId: event.sourceId, parameter: event.parameter }, event.position, { index: i, value: event.value }))
   return index
 })
 function entries(row: Row, step: number) { return indexedEvents.value.get(rowKey(row))?.get(step) ?? [] }
 const selectedPeers = computed(() => {
   const note = selectedNote.value
-  if (note) return entries({ kind: 'note', bankId: note.bankId, instrumentId: note.instrumentId, note: note.note }, Math.floor(note.position / stepLength))
+  if (note) return entries({ kind: 'note', bankId: note.bankId, instrumentId: note.instrumentId, note: note.note }, Math.floor(note.position / stepLength.value))
   const event = selectedAutomation.value
-  if (event) return entries({ kind: 'automation', bankId: event.bankId, sourceId: event.sourceId, parameter: event.parameter }, Math.floor(event.position / stepLength))
+  if (event) return entries({ kind: 'automation', bankId: event.bankId, sourceId: event.sourceId, parameter: event.parameter }, Math.floor(event.position / stepLength.value))
   return []
 })
 function addRow() {
@@ -188,7 +203,7 @@ const rowExists = computed(() => {
 })
 function addNote(row: Extract<Row, { kind: 'note' }>, step: number) {
   const notes = [...props.modelValue, { bankId: row.bankId, instrumentId: row.instrumentId, note: row.note, velocity: 100,
-    position: step * stepLength, duration: stepLength }]
+    position: step * stepLength.value, duration: stepLength.value }]
   emit('update:modelValue', notes)
   selected.value = { kind: 'note', index: notes.length - 1 }
 }
@@ -210,16 +225,51 @@ function changeNote(key: 'instrumentId' | 'note' | 'velocity' | 'position' | 'du
   if (!Number.isFinite(value)) return
   const next = key === 'note' ? Math.max(0, Math.min(127, Math.round(value)))
     : key === 'velocity' ? Math.max(0, Math.min(127, Math.round(value)))
-      : key === 'position' ? Math.max(0, Math.min(length.value - stepLength, Math.round(value / stepLength) * stepLength))
-        : Math.max(stepLength, Math.min(length.value, Math.round(value / stepLength) * stepLength))
+      : key === 'position' ? Math.max(0, Math.min(length.value - stepLength.value, Math.round(value / stepLength.value) * stepLength.value))
+        : Math.max(stepLength.value, Math.min(length.value, Math.round(value / stepLength.value) * stepLength.value))
   emit('update:modelValue', props.modelValue.map((entry, index) => index === selection.index ? { ...entry, [key]: next } : entry))
+}
+function beginNoteDrag(event: PointerEvent, index: number, edge: 'start' | 'end') {
+  const note = props.modelValue[index]
+  if (event.button !== 0 || noteDrag.value || !note || !timeline.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  timeline.value.setPointerCapture(event.pointerId)
+  noteDrag.value = { pointerId: event.pointerId, index, edge, x: event.clientX, note: { ...note } }
+  selected.value = { kind: 'note', index }
+}
+function moveNoteDrag(event: PointerEvent) {
+  const drag = noteDrag.value
+  if (!drag || event.pointerId !== drag.pointerId) return
+  const deltaX = event.clientX - drag.x
+  const deltaSteps = Math.round(deltaX / stepWidth.value)
+  const delta = deltaSteps * stepLength.value
+  const updated = props.modelValue.map((note, index) => {
+    if (index !== drag.index) return note
+    if (!deltaSteps) return { ...note, position: drag.note.position, duration: drag.note.duration }
+    if (drag.edge === 'start') {
+      const end = drag.note.position + drag.note.duration
+      const position = Math.max(0, Math.min(end - stepLength.value,
+        Math.round((drag.note.position + delta) / stepLength.value) * stepLength.value))
+      return { ...note, position, duration: end - position }
+    }
+    const duration = Math.max(stepLength.value, Math.min(length.value - drag.note.position,
+      Math.round((drag.note.duration + delta) / stepLength.value) * stepLength.value))
+    return { ...note, duration }
+  })
+  emit('update:modelValue', updated)
+}
+function endNoteDrag(event: PointerEvent) {
+  if (!noteDrag.value || event.pointerId !== noteDrag.value.pointerId) return
+  noteDrag.value = null
+  if (timeline.value?.hasPointerCapture(event.pointerId)) timeline.value.releasePointerCapture(event.pointerId)
 }
 function changeAutomation(key: 'position' | 'value', event: Event) {
   const target = event.target
   const selection = selected.value
   if (!(target instanceof HTMLInputElement) || selection?.kind !== 'automation' || !Number.isFinite(target.valueAsNumber)) return
   const value = key === 'position'
-    ? Math.max(0, Math.min(length.value - stepLength, Math.round(target.valueAsNumber / stepLength) * stepLength))
+    ? Math.max(0, Math.min(length.value - stepLength.value, Math.round(target.valueAsNumber / stepLength.value) * stepLength.value))
     : target.valueAsNumber
   emit('update:automation', props.automation.map((entry, index) => index === selection.index ? { ...entry, [key]: value } : entry))
 }
@@ -248,7 +298,10 @@ function chooseCell(row: Row, step: number) {
     :aria-label="fullscreen ? 'Full screen sequence editor' : undefined" :aria-modal="fullscreen ? 'true' : undefined"
     @keydown.esc.prevent.stop="fullscreen && toggleFullscreen()">
     <div class="sequence-zoom">
-      <span>Clip {{ clipIndex }} · 1/16 steps · scroll horizontally to pan</span>
+      <span>Clip {{ clipIndex }} · {{ quantize }} steps · scroll horizontally to pan</span>
+      <button class="icon-button sequence-quantize" type="button"
+        :aria-label="`Quantization ${quantize}; change quantization`" title="Change quantization"
+        @click="emit('update:quantize', nextLoopQuantize(quantize))">Q {{ quantize }}</button>
       <button class="icon-button" type="button" aria-label="Sequence actions" title="Sequence actions" @click="showMenu()">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></svg>
       </button>
@@ -288,12 +341,13 @@ function chooseCell(row: Row, step: number) {
         <button type="button" :disabled="!canClone" :title="canClone ? '' : 'All clip indices are in use'" @click="emit('clone-sequence'); closeMenu()">Clone sequence</button>
       </div>
     </SettingsDialog>
-    <div v-if="steps" class="sequence-scroll" tabindex="0" aria-label="Sequence timeline">
+    <div v-if="steps" ref="timeline" class="sequence-scroll" tabindex="0" aria-label="Sequence timeline"
+      @pointermove="moveNoteDrag" @pointerup="endNoteDrag" @pointercancel="endNoteDrag" @lostpointercapture="endNoteDrag">
       <div class="sequence-track" :style="{ '--step-width': `${stepWidth}px`, '--step-count': steps }">
         <SequencePlayhead :source="playheadSource ?? fallbackPlayheadSource" :steps="steps" :step-width="stepWidth" />
         <div class="sequence-label header">Bar</div>
         <div class="sequence-steps">
-          <div v-for="step in steps" :key="step" class="time-step" :class="{ bar: (step - 1) % 16 === 0 }">{{ (step - 1) % 16 === 0 ? (step - 1) / 16 + 1 : '' }}</div>
+          <div v-for="step in steps" :key="step" class="time-step" :class="{ bar: (step - 1) % stepsPerBar === 0 }">{{ (step - 1) % stepsPerBar === 0 ? (step - 1) / stepsPerBar + 1 : '' }}</div>
         </div>
         <template v-for="row in rows" :key="rowKey(row)">
           <button type="button" class="sequence-label row-label" :class="{ muted: isMuted(row) }" :style="{ borderLeftColor: rowColor(row) }"
@@ -301,12 +355,24 @@ function chooseCell(row: Row, step: number) {
             @pointerdown="beginPress($event, row)" @pointermove="movePress" @pointerup="cancelPress" @pointercancel="cancelPress" @pointerleave="cancelPress"
             @contextmenu.prevent="cancelPress(); showMenu(row)" @click="openMenu(row)">{{ rowLabel(row) }}{{ isMuted(row) ? ' (muted)' : '' }}</button>
           <div class="sequence-steps" :class="{ muted: isMuted(row) }">
-            <div v-for="step in steps" :key="step" class="sequence-cell" :class="{ bar: (step - 1) % 16 === 0 }">
+            <div v-for="step in steps" :key="step" class="sequence-cell" :class="{ bar: (step - 1) % stepsPerBar === 0 }">
               <button v-if="entries(row, step - 1).length" type="button" class="sequence-event"
-                :class="{ selected: selected?.kind === row.kind && entries(row, step - 1).some((entry) => selected?.index === entry.index) }"
-                :style="{ '--event-color': rowColor(row) }"
+                :class="{ selected: selected?.kind === row.kind && entries(row, step - 1).some((entry) => selected?.index === entry.index),
+                  'note-event': row.kind === 'note' }"
+                :style="{ '--event-color': rowColor(row),
+                  '--note-duration': row.kind === 'note' ? Number((entries(row, step - 1)[0]?.duration ?? stepLength) / stepLength) : 1 }"
                 :aria-label="`${rowLabel(row)}, step ${step}, ${entries(row, step - 1).length} events`"
-                @click="chooseCell(row, step - 1)">{{ entries(row, step - 1).length > 1 ? `${entries(row, step - 1).length}×` : Number(entries(row, step - 1)[0]!.value.toPrecision(3)) }}</button>
+                @click="chooseCell(row, step - 1)">
+                <span v-if="row.kind === 'note' && entries(row, step - 1).length === 1" class="note-edge note-edge-start"
+                  title="Drag note start" aria-hidden="true"
+                  @pointerdown="beginNoteDrag($event, entries(row, step - 1)[0]!.index, 'start')"
+                  @click.stop></span>
+                {{ entries(row, step - 1).length > 1 ? `${entries(row, step - 1).length}×` : Number(entries(row, step - 1)[0]!.value.toPrecision(3)) }}
+                <span v-if="row.kind === 'note' && entries(row, step - 1).length === 1" class="note-edge note-edge-end"
+                  title="Drag note end" aria-hidden="true"
+                  @pointerdown="beginNoteDrag($event, entries(row, step - 1)[0]!.index, 'end')"
+                  @click.stop></span>
+              </button>
               <button v-if="row.kind === 'note' && !entries(row, step - 1).length" type="button" class="sequence-empty"
                 :aria-label="`Add ${rowLabel(row)} at step ${step}`" @click="addNote(row, step - 1)"></button>
             </div>
@@ -328,12 +394,12 @@ function chooseCell(row: Row, step: number) {
       </select></label>
       <label>Note <input :value="selectedNote.note" type="number" min="0" max="127" @change="changeNote('note', $event)"></label>
       <label>Velocity <input :value="selectedNote.velocity" type="number" min="0" max="127" @change="changeNote('velocity', $event)"></label>
-      <label>Position (beats) <input :value="Number(selectedNote.position.toPrecision(10))" type="number" min="0" :max="length - stepLength" step="0.25" @change="changeNote('position', $event)"></label>
-      <label>Duration (beats) <input :value="Number(selectedNote.duration.toPrecision(10))" type="number" min="0.25" :max="length" step="0.25" @change="changeNote('duration', $event)"></label>
+      <label>Position (beats) <input :value="Number(selectedNote.position.toPrecision(10))" type="number" min="0" :max="length - stepLength" :step="stepLength" @change="changeNote('position', $event)"></label>
+      <label>Duration (beats) <input :value="Number(selectedNote.duration.toPrecision(10))" type="number" :min="stepLength" :max="length" :step="stepLength" @change="changeNote('duration', $event)"></label>
       <button type="button" @click="removeSelected">Delete note</button>
     </div>
     <div v-else-if="selectedAutomation" class="sequence-details">
-      <label>Position (beats) <input :value="Number(selectedAutomation.position.toPrecision(10))" type="number" min="0" :max="length - stepLength" step="0.25" @change="changeAutomation('position', $event)"></label>
+      <label>Position (beats) <input :value="Number(selectedAutomation.position.toPrecision(10))" type="number" min="0" :max="length - stepLength" :step="stepLength" @change="changeAutomation('position', $event)"></label>
       <label>Value <input :value="selectedAutomation.value" type="number" step="any" @change="changeAutomation('value', $event)"></label>
       <button type="button" @click="removeSelected">Delete automation event</button>
     </div>
@@ -347,13 +413,14 @@ function chooseCell(row: Row, step: number) {
 .sequence-details label { flex: 1 1 90px; }
 .sequence-details button { min-height: 40px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: inherit; cursor: pointer; }
 .sequence-zoom .icon-button { width: 38px; height: 38px; padding: 8px; }
+.sequence-zoom .sequence-quantize { width: auto; font-size: 11px; white-space: nowrap; }
 .sequence-zoom .icon-button:disabled { opacity: 0.45; cursor: not-allowed; }
 .sequence-zoom span { flex: 1; color: #b7bab1; font-size: 11px; }
-.sequence-editor.is-fullscreen { position: fixed; inset: 0; z-index: 1000; display: flex; width: 100vw; height: 100vh; flex: 1; flex-direction: column; min-width: 0; padding: 16px; overflow-y: auto; background: #32342f; color: #ecece8; }
+.sequence-editor.is-fullscreen { position: fixed; inset: 0; z-index: 1000; display: flex; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 16px; border: 0; flex: 1; flex-direction: column; min-width: 0; overflow-y: auto; background: #32342f; color: #ecece8; }
 .is-fullscreen .sequence-scroll { flex: 1 1 auto; min-height: 120px; max-height: none; }
 .sequence-scroll { max-width: 100%; max-height: 280px; overflow: auto; border: 1px solid #565850; background: #171816; }
 .sequence-track { position: relative; display: grid; grid-template-columns: 130px max-content; width: max-content; }
-.sequence-label { position: sticky; left: 0; z-index: 2; width: 130px; padding: 6px; overflow: hidden; border-left: 4px solid #83c9bb; background: #30322e; color: #ecece8; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.sequence-label { position: sticky; left: 0; z-index: 5; width: 130px; padding: 6px; overflow: hidden; border-left: 4px solid #83c9bb; background: rgba(48, 50, 46, 0.9); color: #ecece8; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .sequence-label.header { border-left-color: transparent; }
 .row-label { border-top: 0; border-right: 0; border-bottom: 0; text-align: left; cursor: pointer; touch-action: pan-y; }
 .row-label:focus-visible { outline: 2px solid white; outline-offset: -2px; }
@@ -371,7 +438,11 @@ function chooseCell(row: Row, step: number) {
 .sequence-cell button { flex: 1; min-width: 0; padding: 0; border: 0; cursor: pointer; }
 .sequence-empty { background: transparent; }
 .sequence-empty:hover, .sequence-empty:focus-visible { background: #ffffff30; }
-.sequence-event { overflow: hidden; background: var(--event-color); color: #151715; font-size: 9px; }
+.sequence-event { position: relative; z-index: 3; overflow: hidden; background: var(--event-color); color: #151715; font-size: 9px; }
+.sequence-event.note-event { box-sizing: border-box; flex: 0 0 calc(var(--note-duration) * var(--step-width)); width: calc(var(--note-duration) * var(--step-width)); overflow: visible; border-right: 1px solid #15171555; text-align: center; }
+.note-edge { position: absolute; z-index: 4; top: 0; bottom: 0; width: 8px; background: #15171555; cursor: ew-resize; touch-action: none; }
+.note-edge-start { left: 0; border-right: 1px solid #151715; }
+.note-edge-end { right: 0; border-left: 1px solid #151715; }
 .sequence-event.selected { outline: 2px solid white; outline-offset: -2px; }
 .sequence-editor p { color: #b7bab1; font-size: 11px; }
 </style>

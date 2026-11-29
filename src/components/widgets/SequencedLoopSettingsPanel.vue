@@ -7,7 +7,8 @@ import SequenceEditor from './SequenceEditor.vue'
 import type { Bank } from '../../project'
 
 const props = defineProps<{ draft: Extract<GridItem, { type: 'sequenced-loop' }>; layout: GridLayout; banks?: Bank[]; bankId?: string; playhead?: number; playheadSource?: { position: Readonly<Ref<number | undefined>> }; editorOnly?: boolean; editorClipIndex?: number }>()
-const emit = defineEmits<{ 'arm-change': [armed: boolean]; 'update:editor-clip-index': [index: number]; 'close-editor': [] }>()
+const emit = defineEmits<{ 'arm-change': [armed: boolean]; 'update:editor-clip-index': [index: number]; 'close-editor': [];
+  'fullscreen-change': [fullscreen: boolean] }>()
 const fallbackPlayheadSource = { position: toRef(props, 'playhead') }
 const clipIndex = computed(() => props.editorOnly ? props.editorClipIndex ?? props.draft.settings.clipIndex : props.draft.settings.clipIndex)
 const clipboard = ref<RowClipboard | null>(null)
@@ -87,11 +88,12 @@ const instruments = computed(() => sources.value.filter((source) => source.instr
       <option value="1/4">1/4</option><option value="1/8">1/8</option>
       <option value="1/16">1/16</option><option value="1/32">1/32</option>
     </select></label>
-    <SequenceEditor v-if="validIndex" v-model="notes" v-model:automation="automation"
+    <SequenceEditor v-if="validIndex" v-model="notes" v-model:automation="automation" v-model:quantize="draft.settings.quantize"
       :bar-length="draft.settings.barLength" :instruments="instruments" :sources="sources" :bank-id="bankId"
       :clip-index="clipIndex" :start-fullscreen="editorOnly"
       :playhead-source="playheadSource ?? fallbackPlayheadSource"
       :muted-rows="mutedRows" :clipboard-row="clipboard?.row" :can-paste="!!clipboard" :can-clone="canClone"
+      @fullscreen-change="emit('fullscreen-change', $event)"
       @toggle-mute="toggleMute" @remove-row="remove" @copy-row="copy" @paste-row="paste" @clone-sequence="clone" @exit-fullscreen="editorOnly && emit('close-editor')" />
     <p v-if="message && !editorOnly" role="status">{{ message }}</p>
     <fieldset v-if="!editorOnly" class="loop-widget-buttons">

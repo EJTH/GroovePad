@@ -25,7 +25,7 @@ import { isBeta } from './appChannel'
 import { registerSW } from 'virtual:pwa-register'
 import { cloneLayout, copyBankAsSubGrid, type SubGridClipboard } from './subGridClipboard'
 import { controlUpdateTimingKey, createControlUpdateTiming, DEFAULT_CONTROL_UPDATE_INTERVAL, type ControlUpdateInterval } from './controlUpdate'
-import { createBankPreset } from './gridPresets'
+import { createBankPreset, type GridPreset } from './gridPresets'
 import { useGridPresetLibrary } from './composables/useGridPresetLibrary'
 
 function createLayout(): GridLayout {
@@ -299,8 +299,12 @@ const {
   presetSearch, presetCategory, presetSort, presetDirection, pendingFactoryPreset,
   visiblePresets, visibleBankPresets,
   initializePresets, openPresetSave, savePreset, loadPresetFile: importPresetFile,
-  loadFactoryPreset, prepareSubgridPreset, downloadPreset, deletePreset, openBankPresetPicker: loadBankPresets,
+  loadFactoryPreset, prepareSubgridPreset, addBankPreset, downloadPreset, deletePreset, openBankPresetPicker: loadBankPresets,
 } = useGridPresetLibrary({ bankSettings, addImportedBank, tool })
+
+async function addBankFromPreset(preset: GridPreset, source: 'user' | 'factory') {
+  if (await addBankPreset(preset, source)) addBankDialog.value = null
+}
 
 function saveBankPreset() {
   if (!bankSettings.value) return
@@ -816,7 +820,7 @@ onUnmounted(() => {
       <template v-else>
         <PresetFilters v-model:search="bankPresetSearch" v-model:category="bankPresetCategory"
           v-model:sort="bankPresetSort" v-model:direction="bankPresetDirection" />
-        <p v-if="!presetsReady" role="alert">{{ presetError || 'Personal presets are still loading.' }}</p>
+        <p v-if="presetError || !presetsReady" role="alert">{{ presetError || 'Personal presets are still loading.' }}</p>
         <p v-if="factoryBanksLoading" role="status">Loading factory presets…</p>
         <p v-if="factoryBanksError" role="alert">{{ factoryBanksError }}</p>
         <div class="settings-actions">
@@ -827,8 +831,8 @@ onUnmounted(() => {
         <div class="preset-list">
           <div v-for="entry in visibleBankPresets" :key="`${entry.source}:${entry.preset.id}`" class="preset-row">
             <div class="preset-info"><strong>{{ entry.name }}</strong><small>{{ entry.source === 'factory' ? 'Factory' : 'User' }}</small></div>
-            <button type="button" class="preset-icon-button" :aria-label="`Add ${entry.name} bank`" title="Add bank"
-              @click="addImportedBank(entry.preset.project.banks[0]!); addBankDialog = null">
+            <button type="button" class="preset-icon-button" :disabled="presetBusy" :aria-label="`Add ${entry.name} bank`" title="Add bank"
+              @click="addBankFromPreset(entry.preset, entry.source)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16" /></svg>
             </button>
           </div>
@@ -884,8 +888,8 @@ onUnmounted(() => {
             </template>
             <template v-else>
               <button type="button" class="preset-icon-button" :disabled="!presetsReady || presetBusy"
-                :aria-label="`Duplicate ${entry.name} to library`" title="Duplicate to library" @click="loadFactoryPreset(entry.preset, 'library')">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h12v12H8zM4 16V4h12M14 11v6M11 14h6" /></svg>
+                :aria-label="`Save ${entry.name} to library`" title="Save to library" @click="loadFactoryPreset(entry.preset, 'library')">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 11l4 4 4-4M4 17v3h16v-3" /></svg>
               </button>
               <button type="button" class="preset-icon-button" :disabled="presetBusy"
                 :aria-label="`Add ${entry.name} to project`" title="Add to project" @click="loadFactoryPreset(entry.preset, 'project')">

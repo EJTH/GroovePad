@@ -92,6 +92,17 @@ export function useGridPresetLibrary(options: {
     await operation
   }
 
+  async function saveFactoryPreset(preset: GridPreset) {
+    await updatePresets((current) => {
+      if (current.some((entry) => entry.factoryName === preset.name)) return current
+      const names = new Set(current.map((entry) => entry.name.trim().toLowerCase()))
+      let name = preset.name
+      let suffix = 2
+      while (names.has(name.trim().toLowerCase())) name = `${preset.name} (${suffix++})`
+      return saveNamedGridPreset(current, { ...preset, factoryName: preset.name }, name)
+    })
+  }
+
   function openPresetSave(preset: GridPreset) {
     presetName.value = preset.name
     presetSaveError.value = ''
@@ -109,6 +120,7 @@ export function useGridPresetLibrary(options: {
       }
     },
     insertSubgrid: insertSubgridPreset,
+    saveFactoryPreset,
     async loadFactorySubgrids() {
       const loaded = await Promise.all(factoryPresets.map(async (preset) => ({
         ...await loadFactoryGridPreset(preset.load), name: preset.name, categoryName: preset.name,
@@ -152,9 +164,10 @@ export function useGridPresetLibrary(options: {
     try {
       const preset = { ...await loadFactoryGridPreset(factory.load), name: factory.name, categoryName: factory.name }
       if (destination === 'library') {
-        await updatePresets((current) => saveNamedGridPreset(current, preset, preset.name))
+        await saveFactoryPreset(preset)
         presetNotice.value = `Preset "${preset.name}" added to your library.`
       } else if (preset.kind === 'bank') {
+        await saveFactoryPreset(preset)
         options.addImportedBank(preset.project.banks[0]!)
         presetsOpen.value = false
       } else {
@@ -162,6 +175,21 @@ export function useGridPresetLibrary(options: {
       }
     } catch (error) {
       presetError.value = `Factory preset could not be loaded: ${error instanceof Error ? error.message : String(error)}`
+    } finally {
+      presetBusy.value = false
+    }
+  }
+
+  async function addBankPreset(preset: GridPreset, source: 'user' | 'factory'): Promise<boolean> {
+    presetBusy.value = true
+    presetError.value = ''
+    try {
+      if (source === 'factory') await saveFactoryPreset(preset)
+      options.addImportedBank(preset.project.banks[0]!)
+      return true
+    } catch (error) {
+      presetError.value = `Preset could not be added: ${error instanceof Error ? error.message : String(error)}`
+      return false
     } finally {
       presetBusy.value = false
     }
@@ -225,6 +253,6 @@ export function useGridPresetLibrary(options: {
     presetSearch, presetCategory, presetSort, presetDirection, pendingFactoryPreset,
     factoryPresets, visiblePresets, visibleBankPresets,
     initializePresets, openPresetSave, savePreset, loadPresetFile, loadFactoryPreset,
-    prepareSubgridPreset, downloadPreset, deletePreset, openBankPresetPicker,
+    prepareSubgridPreset, addBankPreset, downloadPreset, deletePreset, openBankPresetPicker,
   }
 }

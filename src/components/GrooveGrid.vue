@@ -628,7 +628,7 @@ function dismissWireHint() {
 }
 
 const {
-  presetPickerOpen, factoryPresetsLoading, factoryPresetsError,
+  presetPickerOpen, factoryPresetsLoading, factoryPresetsError, presetAdding,
   presetSearch, presetCategory, presetSort, presetDirection, visibleSubgridPresets,
   openPresetPicker, addSubgridPreset,
 } = useSubgridPresetPicker({
@@ -1288,7 +1288,7 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
       <div class="control-picker preset-picker-list">
         <button type="button" class="control-picker-button" @click="presetPickerOpen = false">Back</button>
         <button v-for="entry in visibleSubgridPresets" :key="`${entry.source}:${entry.preset.id}`"
-          type="button" class="control-picker-button" @click="addSubgridPreset(entry.preset)">
+          type="button" class="control-picker-button" :disabled="presetAdding" @click="addSubgridPreset(entry.preset, entry.source)">
           <span><strong>{{ entry.name }}</strong><small>{{ entry.selected ? 'Selected · ' : '' }}{{ entry.source === 'factory' ? 'Factory' : 'User' }}</small></span>
         </button>
         <p v-if="factoryPresetsLoading" role="status">Loading factory presets…</p>

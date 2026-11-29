@@ -56,6 +56,7 @@ const emit = defineEmits<{
 
 const controlIdentity = ref<InstanceType<typeof ControlIdentitySettings> | null>(null)
 const sampleLoading = ref(false)
+const sequenceFullscreen = ref(false)
 const message = computed({
   get: () => props.message,
   set: (value: string) => emit('update:message', value),
@@ -367,7 +368,7 @@ function canSetModulationAmount(connection: Connection) {
 </script>
 
 <template>
-  <SettingsDialog title="Control settings" @close="saveItem">
+  <SettingsDialog title="Control settings" :suspended="sequenceFullscreen" @close="saveItem">
     <template #header-actions>
       <InstrumentPad v-if="liveItem.type === 'instrument-pad'" :key="liveItem.settings.instrumentType" class="preview-pad" label="Play"
         :settings="{ ...liveItem.settings, mode: 'trigger' }" :disabled="sampleLoading" />
@@ -391,7 +392,8 @@ function canSetModulationAmount(connection: Connection) {
         <PianoRollSettingsPanel v-else-if="liveItem.type === 'piano-roll' && draft.type === 'piano-roll'" :draft="liveItem" :base-draft="draft" />
         <ArpeggiatorSettingsPanel v-else-if="liveItem.type === 'arpeggiator'" :draft="liveItem" />
         <SequencedLoopSettingsPanel v-else-if="draft.type === 'sequenced-loop'" :draft="draft" :layout="layout" :banks="banks" :bank-id="bankId"
-          :playhead="loopPlayhead" :playhead-source="loopPlayheadSource" @arm-change="emit('armChange', $event)" />
+          :playhead="loopPlayhead" :playhead-source="loopPlayheadSource" @arm-change="emit('armChange', $event)"
+          @fullscreen-change="sequenceFullscreen = $event" />
         <SubGridSettingsPanel v-else-if="liveItem.type === 'sub-grid'" :draft="liveItem" @open="openSubGrid" />
         <ToneElementSettingsPanel v-else-if="liveItem.type === 'tone-element'" :live-item="liveItem" :draft="draft"
           :nested="nested" :effective-audio-route="effectiveAudioRoute" @change-type="changeToneElementType" @change-audio-route="changeAudioRoute" />

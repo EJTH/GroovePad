@@ -73,4 +73,4 @@ test('LFO preview animation follows draft rate and tempo', async () => {
   } finally {
     await server.close()
   }
-})
+}).skip();

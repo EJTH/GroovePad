@@ -1,15 +1,26 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 
-defineProps<{ title: string }>()
+const props = defineProps<{ title: string; suspended?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement | null>(null)
 
-onMounted(() => dialog.value?.showModal())
+function syncModal() {
+  const element = dialog.value
+  if (!element) return
+  if (props.suspended) {
+    if (element.open) element.close()
+  } else if (!element.open) element.showModal()
+}
+function handleClose() {
+  if (!props.suspended && !dialog.value?.open) emit('close')
+}
+onMounted(syncModal)
+watch(() => props.suspended, syncModal, { flush: 'post' })
 </script>
 
 <template>
-  <dialog ref="dialog" class="settings-dialog" :aria-label="title" @close="emit('close')"
+  <dialog ref="dialog" class="settings-dialog" :aria-label="title" @close="handleClose"
     @cancel.prevent="emit('close')" @click.self="emit('close')">
     <header class="dialog-header">
       <h2>{{ title }}</h2>
