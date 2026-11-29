@@ -6,6 +6,7 @@ import type { TransportClock } from '../../../sequencedLoop'
 import { Bass303, DrumKit, InstrumentFactory, SampleHit, SampleLoop, type InstrumentInstance } from '../../../instruments'
 import type { SampleHitParams, SampleLoopParams } from '../../../instruments/types'
 import MPCPad from '../MPCPad.vue'
+import ToastMessage from '../../UI/ToastMessage.vue'
 
 const props = defineProps<{ label: string; settings: InstrumentPadSettings; rotated?: boolean; repeatDivision?: RepeatDivision; bpm?: number; playing?: boolean; transportClock?: TransportClock; disabled?: boolean; audioOutput?: Tone.InputNode; audioUnavailable?: boolean; cacheDrums?: boolean;
   filterFrequencySignal?: Tone.Signal; setFilterFrequency?: (value: number) => void }>()
@@ -341,11 +342,10 @@ defineExpose({ setPlaybackNotes, setDisplaySettings, choke })
     <MPCPad :ref="setPadWidget" :label="label" :settings="settings" :rotated="rotated" :disabled="disabled"
       :bpm="bpm" :playing="playing" :transport-clock="transportClock"
       @output="handlePadOutput" />
-    <span v-if="error" class="instrument-error" role="alert">{{ error }}</span>
+    <ToastMessage v-if="error" :message="error" kind="error" dismissible @dismiss="error = ''" />
   </div>
 </template>
 
 <style scoped>
 .instrument-pad { width: 100%; height: 100%; min-width: 0; min-height: 0; position: relative; }
-.instrument-error { position: absolute; inset: auto 0 0; padding: 4px; background: #422; color: #fff; font-size: 11px; }
 </style>

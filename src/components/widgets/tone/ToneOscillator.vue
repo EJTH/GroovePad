@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import * as Tone from 'tone'
 import type { HeldNote, ToneElementSettings } from '../../../grid'
 import { ToneOscillator } from '../../../audio/toneOscillator'
+import ToastMessage from '../../UI/ToastMessage.vue'
 
 const props = defineProps<{
   label: string
@@ -111,7 +112,7 @@ onBeforeUnmount(() => {
       {{ continuous ? 'Stop' : 'Start' }}
     </button>
     <button v-if="muted && hasControls" type="button" @click.stop="emit('toggleMute')">Unmute</button>
-    <small v-if="error" role="alert">{{ error }}</small>
     <small v-if="muted && !hasControls">Muted</small>
+    <ToastMessage v-if="error" :message="error" kind="error" dismissible @dismiss="error = ''" />
   </component>
 </template>

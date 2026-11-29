@@ -11,6 +11,7 @@ import { AudioRouteError, validateAudioRoutes } from './audio/audioRoutes'
 import { migrateLegacyLfos } from './lfo'
 import { CONTROL_UPDATE_INTERVALS, type ControlUpdateInterval } from './controlUpdate'
 
+export const DEFAULT_PROJECT_NAME = 'groovepad-project'
 export const DEFAULT_INFO_SCROLL_SPEED = 20
 export const MIN_INFO_SCROLL_SPEED = 1
 export const MAX_INFO_SCROLL_SPEED = 100
@@ -26,6 +27,7 @@ export interface Bank {
 export interface SavedProject {
   version: 1
   bpm: number
+  projectName?: string
   infoText?: string
   infoScrollSpeed?: number
   recordingFormat?: RecordingFormat
@@ -396,6 +398,7 @@ export function migrateSavedProject(value: unknown): void {
 
 export function isSavedProject(value: unknown): value is SavedProject {
   if (!object(value) || value.version !== 1 || typeof value.selectedBankId !== 'string' ||
+    (value.projectName !== undefined && typeof value.projectName !== 'string') ||
     !within(value.bpm, 1, 300) || (value.infoText !== undefined && typeof value.infoText !== 'string') ||
     (value.infoScrollSpeed !== undefined && !within(value.infoScrollSpeed, MIN_INFO_SCROLL_SPEED, MAX_INFO_SCROLL_SPEED)) ||
     (value.recordingFormat !== undefined && !oneOf(value.recordingFormat, RECORDING_FORMATS.map((format) => format.id))) ||

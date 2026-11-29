@@ -12,7 +12,7 @@ import ToolBar from './components/ToolBar.vue'
 import PresetFilters from './components/PresetFilters.vue'
 import { gridScopes, MAX_GRID_COLUMNS, MAX_GRID_ROWS, type GridLayout, type ToolMode, type RepeatDivision } from './grid'
 import { loadDefaultProject, loadWelcomeProject, TemplateFetchError } from './defaultProject'
-import { DEFAULT_INFO_SCROLL_SPEED, isSavedProject, migrateSavedProject, type Bank, type SavedProject } from './project'
+import { DEFAULT_INFO_SCROLL_SPEED, DEFAULT_PROJECT_NAME, isSavedProject, migrateSavedProject, type Bank, type SavedProject } from './project'
 import { loadProjectFromFile, saveProjectToFile } from './saveManager'
 import { loadStoredProject, saveStoredProject } from './projectStorage'
 import { replaceSampleInBanks, sampleAssetKey, samplesInBanks, type SampleAsset } from './sampleAssets'
@@ -35,6 +35,7 @@ function createLayout(): GridLayout {
 const banks = ref<Bank[]>([])
 
 const selectedBankId = ref('A')
+const projectName = ref(DEFAULT_PROJECT_NAME)
 const bpm = ref(120)
 const controlUpdateInterval = ref<ControlUpdateInterval>(DEFAULT_CONTROL_UPDATE_INTERVAL)
 const infoText = ref('')
@@ -107,6 +108,7 @@ async function initializeStorage() {
     banks.value = data.banks
     selectedBankId.value = data.selectedBankId
     if (!data.banks.length) tool.value = 'edit'
+    projectName.value = data.projectName ?? DEFAULT_PROJECT_NAME
     bpm.value = data.bpm
     controlUpdateInterval.value = data.controlUpdateInterval ?? DEFAULT_CONTROL_UPDATE_INTERVAL
     infoText.value = data.infoText ?? ''
@@ -127,7 +129,7 @@ function saveLocalProject() {
   if (saveTimer !== undefined) window.clearTimeout(saveTimer)
   saveTimer = undefined
   if (!storageReady.value || storageBlocked.value) return
-  const project = { version: 1 as const, bpm: bpm.value, controlUpdateInterval: controlUpdateInterval.value, infoText: infoText.value, infoScrollSpeed: infoScrollSpeed.value, recordingFormat: recordingFormat.value,
+  const project = { version: 1 as const, projectName: projectName.value, bpm: bpm.value, controlUpdateInterval: controlUpdateInterval.value, infoText: infoText.value, infoScrollSpeed: infoScrollSpeed.value, recordingFormat: recordingFormat.value,
     banks: banks.value, selectedBankId: selectedBankId.value, assets: assets.value }
   saveQueue = saveQueue.then(async () => {
     await saveStoredProject(project)
@@ -171,7 +173,7 @@ async function applyUpdate() {
   }
 }
 
-watch([banks, selectedBankId, bpm, controlUpdateInterval, infoText, infoScrollSpeed, recordingFormat, assets], () => {
+watch([banks, selectedBankId, projectName, bpm, controlUpdateInterval, infoText, infoScrollSpeed, recordingFormat, assets], () => {
   if (!storageReady.value || storageBlocked.value) return
   if (saveTimer !== undefined) window.clearTimeout(saveTimer)
   saveTimer = window.setTimeout(saveLocalProject, 300)
@@ -466,14 +468,16 @@ async function saveProject() {
   busy.value = true
   projectError.value = ''
   try {
+    let filename = projectName.value.trim().replace(/\s+/g, '_').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+|[. ]+$/g, '') || DEFAULT_PROJECT_NAME
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(filename)) filename = `_${filename}`
     const blob = await saveProjectToFile(JSON.parse(JSON.stringify({
-      version: 1, bpm: bpm.value, controlUpdateInterval: controlUpdateInterval.value, infoText: infoText.value, infoScrollSpeed: infoScrollSpeed.value, recordingFormat: recordingFormat.value,
+      version: 1, projectName: projectName.value, bpm: bpm.value, controlUpdateInterval: controlUpdateInterval.value, infoText: infoText.value, infoScrollSpeed: infoScrollSpeed.value, recordingFormat: recordingFormat.value,
       banks: banks.value, selectedBankId: selectedBankId.value, assets: assets.value,
     })))
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = 'groovepad-project.zip'
+    link.download = `${filename}.zip`
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 60000)
   } catch (error) {
@@ -511,6 +515,7 @@ function replaceProject(project: SavedProject) {
   subGridClipboard.value = null
   pendingFactoryPreset.value = null
   selectedBankId.value = project.selectedBankId
+  projectName.value = project.projectName ?? DEFAULT_PROJECT_NAME
   bpm.value = project.bpm
   controlUpdateInterval.value = project.controlUpdateInterval ?? DEFAULT_CONTROL_UPDATE_INTERVAL
   infoText.value = project.infoText ?? ''
@@ -926,7 +931,7 @@ onUnmounted(() => {
         </button>
       </div>
     </SettingsDialog>
-    <TempoDialog v-if="projectSettingsOpen" v-model:bpm="bpm" v-model:control-update-interval="controlUpdateInterval" v-model:info-text="infoText" v-model:info-scroll-speed="infoScrollSpeed"
+    <TempoDialog v-if="projectSettingsOpen" v-model:project-name="projectName" v-model:bpm="bpm" v-model:control-update-interval="controlUpdateInterval" v-model:info-text="infoText" v-model:info-scroll-speed="infoScrollSpeed"
       v-model:recording-format="recordingFormat" :supported-formats="supportedFormats" @close="projectSettingsOpen = false" />
   </main>
 </template>

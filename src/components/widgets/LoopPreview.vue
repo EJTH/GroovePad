@@ -40,6 +40,10 @@ function makePreview() {
     barLines, octaveLines, curves: props.getCurves(props.item),
     notes: props.notes.map((note) => ({
       x: props.previewX(note.position, Math.max(1, props.length)),
+      endX: props.previewX(note.position + note.duration, Math.max(1, props.length)),
+      wrapX: note.position + note.duration > props.length
+        ? props.previewX(note.position + note.duration - props.length, Math.max(1, props.length))
+        : 0,
       y: props.previewY(note.note, min, max),
       color: props.previewColor(note.instrumentId, note.bankId),
     })),
@@ -70,8 +74,10 @@ watch([() => visible.value ? currentPlayhead() : undefined, visible], ([playhead
     <line v-for="x in preview.barLines" :key="`bar-${x}`" class="loop-preview-grid" :x1="x" :x2="x" y1="0" y2="60" />
     <line v-for="y in preview.octaveLines" :key="`octave-${y}`" class="loop-preview-grid" x1="0" x2="100" :y1="y" :y2="y" />
     <path v-for="curve in preview.curves" :key="curve.key" class="loop-preview-curve" :d="curve.path" :style="{ stroke: curve.color }" />
-    <circle v-for="(note, index) in preview.notes" :key="index" class="loop-preview-note"
-      :cx="note.x" :cy="note.y" r="1.5" :style="{ fill: note.color }" />
+    <template v-for="(note, index) in preview.notes" :key="index">
+      <line class="loop-preview-note" :x1="note.x" :x2="note.endX" :y1="note.y" :y2="note.y" :style="{ stroke: note.color }" />
+      <line v-if="note.wrapX > 0" class="loop-preview-note" x1="0" :x2="note.wrapX" :y1="note.y" :y2="note.y" :style="{ stroke: note.color }" />
+    </template>
   </g>
   <line v-if="displayPlayhead !== undefined" class="loop-preview-playhead"
     :x1="displayPlayhead" :x2="displayPlayhead" y1="0" y2="48" />
@@ -80,8 +86,8 @@ watch([() => visible.value ? currentPlayhead() : undefined, visible], ([playhead
 
 <style>
 .loop-preview { position: relative; display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; pointer-events: none; }
-.loop-preview-grid { fill: none; stroke: color-mix(in srgb, var(--loop-color) 20%, transparent); stroke-width: .6; }
-.loop-preview-curve { fill: none; stroke: var(--loop-color); stroke-width: 1.5; opacity: .8; }
-.loop-preview-note { fill: var(--loop-color); }
+.loop-preview-grid { fill: none; stroke: color-mix(in srgb, var(--loop-color) 20%, transparent); stroke-width: .6; vector-effect: non-scaling-stroke; }
+.loop-preview-curve { fill: none; stroke: var(--loop-color); stroke-width: 1.5; opacity: .8; vector-effect: non-scaling-stroke; }
+.loop-preview-note { stroke: var(--loop-color); stroke-width: 8; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .loop-preview-playhead { stroke: #fff; stroke-width: .8; vector-effect: non-scaling-stroke; }
 </style>

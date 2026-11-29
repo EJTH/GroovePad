@@ -5,8 +5,8 @@ import { RECORDING_FORMATS, type RecordingFormat } from '../audio/sessionRecordi
 import SettingsDialog from './UI/SettingsDialog.vue'
 import { CONTROL_UPDATE_INTERVALS, type ControlUpdateInterval } from '../controlUpdate'
 
-const props = defineProps<{ bpm: number; controlUpdateInterval: ControlUpdateInterval; infoText: string; infoScrollSpeed: number; recordingFormat: RecordingFormat; supportedFormats: RecordingFormat[] }>()
-const emit = defineEmits<{ close: []; 'update:bpm': [value: number]; 'update:controlUpdateInterval': [value: ControlUpdateInterval]; 'update:infoText': [value: string]; 'update:infoScrollSpeed': [value: number]; 'update:recordingFormat': [value: RecordingFormat] }>()
+const props = defineProps<{ projectName: string; bpm: number; controlUpdateInterval: ControlUpdateInterval; infoText: string; infoScrollSpeed: number; recordingFormat: RecordingFormat; supportedFormats: RecordingFormat[] }>()
+const emit = defineEmits<{ close: []; 'update:projectName': [value: string]; 'update:bpm': [value: number]; 'update:controlUpdateInterval': [value: ControlUpdateInterval]; 'update:infoText': [value: string]; 'update:infoScrollSpeed': [value: number]; 'update:recordingFormat': [value: RecordingFormat] }>()
 const error = ref('')
 let taps: number[] = []
 
@@ -66,6 +66,7 @@ function updateControlInterval(event: Event) {
 <template>
   <SettingsDialog title="Project settings" @close="close">
     <form class="settings-form bank-form" @submit.prevent="close">
+      <label>Project name <input :value="projectName" type="text" @input="emit('update:projectName', ($event.target as HTMLInputElement).value)"></label>
       <label>Tempo (BPM) <input :value="bpm" type="number" min="1" max="300" step="any" required @input="updateNumber($event, 'bpm')" @blur="updateNumber($event, 'bpm', true)"></label>
       <div class="settings-actions"><button type="button" @click="tapTempo">Tap</button></div>
       <label>Control update interval

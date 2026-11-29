@@ -15,6 +15,7 @@ Playback and recording are independent: recording captures the audio output, whi
 
 Project settings contain:
 
+- Project name
 - BPM
 - Scrolling information text
 - Information scroll speed
@@ -28,7 +29,7 @@ Use the menu to:
 
 - **New project**: replace the current project with the default template after confirmation.
 - **Load project**: import a `.zip` or `.gpz` project and replace the current workspace after confirmation.
-- **Save project**: download the current project as `groovepad-project.zip`.
+- **Save project**: download the current project as a ZIP named after the project. Spaces and characters unsuitable for filenames are replaced with underscores. An empty name uses `groovepad-project.zip`.
 
 Loading and saving errors are shown in the workspace so a failed operation does not silently replace data.
 If the default template cannot be fetched, **New project** starts an empty project in edit mode instead. **Menu → About → Load demo project** replaces the current project with the welcome demo after confirmation.

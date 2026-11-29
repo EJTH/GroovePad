@@ -53,7 +53,7 @@ export async function saveProjectToFile(project: SavedProject, presetKind?: 'ban
   }))
   const bankFiles = project.banks.map((_, index) => `banks/bank-${index + 1}.json`)
   const manifest = JSON.stringify({
-    version: project.version, bpm: project.bpm, infoText: project.infoText, infoScrollSpeed: project.infoScrollSpeed,
+    version: project.version, bpm: project.bpm, projectName: project.projectName, infoText: project.infoText, infoScrollSpeed: project.infoScrollSpeed,
     recordingFormat: project.recordingFormat, controlUpdateInterval: project.controlUpdateInterval,
     selectedBankId: project.selectedBankId, bankFiles, ...(presetKind ? { presetKind, presetName } : {}),
     assets: files.map(({ asset, path }) => ({

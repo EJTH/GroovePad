@@ -22,6 +22,7 @@ export function useTransport(options: {
   const beat = ref(0)
   let clickSynth: Tone.Synth | undefined
   let startingTransport = false
+  let disposed = false
   let generation = 0
 
   function click(currentBeat: number, time: number) {
@@ -54,13 +55,25 @@ export function useTransport(options: {
     }, time)
   }, '4n')
 
-  function beginPlayback(fromInput: boolean) {
+  async function beginPlayback(fromInput: boolean): Promise<boolean> {
+    const startingGeneration = generation
     triggeredByInput.value = fromInput
     transport.bpm.setValueAtTime(options.bpm.value, Tone.immediate())
-    transport.start(Tone.immediate(), 0)
     transportClock.start(options.bpm.value)
     playing.value = true
     beat.value = 0
+    try {
+      await nextTick()
+      if (generation !== startingGeneration) return false
+      transport.start(Tone.now(), 0)
+      return true
+    } catch (error) {
+      playing.value = false
+      transportClock.stop()
+      generation++
+      transport.stop(Tone.immediate())
+      throw error
+    }
   }
 
   async function startFromInput(bankId: string): Promise<boolean> {
@@ -71,9 +84,8 @@ export function useTransport(options: {
     startingTransport = true
     try {
       await Tone.start()
-      beginPlayback(true)
-      await nextTick()
-      return true
+      if (disposed) return false
+      return await beginPlayback(true)
     } catch (error) {
       options.projectError.value = `Audio could not be started: ${error instanceof Error ? error.message : String(error)}`
       console.error(options.projectError.value, error)
@@ -82,7 +94,6 @@ export function useTransport(options: {
   }
 
   async function togglePlayback() {
-    if (startingTransport) return
     if (playing.value) {
       playing.value = false
       transportClock.stop()
@@ -92,15 +103,16 @@ export function useTransport(options: {
       beat.value = 0
       return
     }
+    if (startingTransport) return
     startingTransport = true
     try {
       await Tone.start()
+      if (disposed) return
+      await beginPlayback(false)
     } catch (error) {
       options.projectError.value = `Audio could not be started: ${error instanceof Error ? error.message : String(error)}`
       console.error(options.projectError.value, error)
-      return
     } finally { startingTransport = false }
-    beginPlayback(false)
   }
 
   watch(options.bpm, () => {
@@ -113,8 +125,13 @@ export function useTransport(options: {
   }, { flush: 'sync' })
 
   onUnmounted(() => {
+    disposed = true
     generation++
-    if (playing.value) transport.stop(Tone.immediate())
+    if (playing.value) {
+      playing.value = false
+      transportClock.stop()
+      transport.stop(Tone.immediate())
+    }
     transport.clear(beatEvent)
     clickSynth?.dispose()
   })
