@@ -8,11 +8,15 @@ type Output = Pick<ReturnType<typeof getDestination>, 'connect' | 'disconnect'>
 type Session = { stop: () => void; dispose: () => void }
 
 export const RECORDING_FORMATS = [
-  { id: 'ogg', label: 'Ogg (Opus)', mimeType: 'audio/ogg;codecs=opus', extension: 'ogg' },
+  { id: 'webm-opus', label: 'WebM Audio (Opus)', mimeType: 'audio/webm;codecs=opus', extension: 'webm' },
+  { id: 'webm-pcm', label: 'WebM Audio (PCM)', mimeType: 'audio/webm;codecs=pcm', extension: 'webm' },
+  { id: 'webm', label: 'WebM Audio', mimeType: 'audio/webm', extension: 'webm' },
+  { id: 'mp4', label: 'MP4 Audio', mimeType: 'audio/mp4;codecs=mp4a.40.2', extension: 'mp4' },
+  { id: 'mp4-opus', label: 'MP4 (Opus)', mimeType: 'audio/mp4;codecs=opus', extension: 'mp4' },
+  { id: 'mp4-pcm', label: 'MP4 (PCM)', mimeType: 'audio/mp4;codecs=pcm', extension: 'mp4' },
+  { id: 'matroska-opus', label: 'Matroska Audio (Opus)', mimeType: 'audio/x-matroska;codecs=opus', extension: 'mka' },
+  { id: 'matroska-pcm', label: 'Matroska Audio (PCM)', mimeType: 'audio/x-matroska;codecs=pcm', extension: 'mka' },
   { id: 'wav', label: 'WAV (16-bit PCM)', mimeType: '', extension: 'wav' },
-  { id: 'mp3', label: 'MP3', mimeType: 'audio/mpeg', extension: 'mp3' },
-  { id: 'm4a', label: 'M4A (MP4 audio)', mimeType: 'audio/mp4', extension: 'm4a' },
-  { id: 'webm', label: 'WebM (Opus)', mimeType: 'audio/webm;codecs=opus', extension: 'webm' },
 ] as const
 export type RecordingFormat = typeof RECORDING_FORMATS[number]['id']
 
@@ -32,7 +36,7 @@ export async function startSessionRecording(
 ): Promise<Session> {
   const selected = RECORDING_FORMATS.find((item) => item.id === format)
   if (!selected || !supportedRecordingFormats().includes(format)) {
-    throw new Error('The selected recording format is not supported in this browser. Choose another in project settings.')
+    throw new Error('The selected recording format is not supported in this browser. Choose another in Settings.')
   }
   if (format === 'wav') return startWavRecording(context, output, onComplete, onError)
   return startEncodedRecording(context, output, selected.mimeType, onComplete, onError)

@@ -5,6 +5,7 @@ import { cloneClip, copyRow, nextUnusedClipIndex, pasteRow, removeRow, rowKey, t
 import NumericSetting from '../UI/NumericSetting.vue'
 import SequenceEditor from './SequenceEditor.vue'
 import type { Bank } from '../../project'
+import { outputs } from '../../parameters'
 
 const props = defineProps<{ draft: Extract<GridItem, { type: 'sequenced-loop' }>; layout: GridLayout; banks?: Bank[]; bankId?: string; playhead?: number; playheadSource?: { position: Readonly<Ref<number | undefined>> }; editorOnly?: boolean; editorClipIndex?: number }>()
 const emit = defineEmits<{ 'arm-change': [armed: boolean]; 'update:editor-clip-index': [index: number]; 'close-editor': [];
@@ -71,7 +72,8 @@ const sources = computed(() => {
   return banks.flatMap((bank) => bank.layout.items.map((item) => ({
     id: item.id, bankId: bank.id, label: banks.length > 1 ? `${bank.title} / ${item.label}` : item.label,
     color: 'color' in item.settings ? item.settings.color : undefined,
-    instrument: item.type === 'instrument-pad' || item.type === 'piano-roll',
+    instrument: item.type === 'instrument-pad' || item.type === 'piano-roll' || item.type === 'midi-in',
+    noteOutputs: item.type === 'midi-in' ? outputs(item).filter((output) => output.kind === 'note') : undefined,
   })))
 })
 const instruments = computed(() => sources.value.filter((source) => source.instrument))

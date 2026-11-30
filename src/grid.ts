@@ -14,6 +14,8 @@ export type GridItemType =
   | 'arpeggiator'
   | 'instrument-pad'
   | 'output-selector'
+  | 'midi-in'
+  | 'midi-out'
   | 'sequenced-loop'
   | 'sub-grid'
   | 'tone-element'
@@ -94,9 +96,22 @@ export function validPianoRollSettings(settings: PianoRollSettings) {
 export interface ArpeggiatorSettings { color: string; enabled: boolean; style: 'up' | 'down' | 'up-down' | 'random'; rate: TempoDivision; distance: number; steps: number; gate: number; scale: Scale }
 export interface HeldNote { note: number; velocity: number; count: number; bend?: number }
 export interface OutputSelectorSettings { index: number; baseIndex?: number }
-export interface LoopNote { bankId?: string; instrumentId: string; note: number; velocity: number; bend?: number; position: number; duration: number }
+export interface MidiLearnedOutput {
+  id: string
+  kind: 'cc' | 'note'
+  channel: number
+  number: number
+  label: string
+  outputNote?: number
+}
+export interface MidiSettings { deviceId: string; channel: number }
+export interface MidiInputSettings extends MidiSettings { learned?: MidiLearnedOutput[] }
+export function midiLearnedId(kind: MidiLearnedOutput['kind'], channel: number, number: number) {
+  return `midi-${kind}-${channel}-${number}`
+}
+export interface LoopNote { bankId?: string; instrumentId: string; sourceParameter?: string; note: number; velocity: number; bend?: number; position: number; duration: number }
 export interface LoopAutomation { bankId?: string; sourceId: string; parameter: string; value: number; active?: boolean; position: number }
-export type LoopRow = { kind: 'note'; bankId?: string; instrumentId: string; note: number } |
+export type LoopRow = { kind: 'note'; bankId?: string; instrumentId: string; sourceParameter?: string; note: number } |
   { kind: 'automation'; bankId?: string; sourceId: string; parameter: string }
 export type LoopQuantize = '1/4' | '1/8' | '1/16' | '1/32'
 export const LOOP_QUANTIZE_VALUES: LoopQuantize[] = ['1/4', '1/8', '1/16', '1/32']
@@ -222,6 +237,8 @@ export type GridItem = GridItemBase & (
   | { type: 'arpeggiator'; settings: ArpeggiatorSettings }
   | { type: 'instrument-pad'; settings: InstrumentPadSettings }
   | { type: 'output-selector'; settings: OutputSelectorSettings }
+  | { type: 'midi-in'; settings: MidiInputSettings }
+  | { type: 'midi-out'; settings: MidiSettings }
   | { type: 'sequenced-loop'; settings: SequencedLoopSettings }
   | { type: 'sub-grid'; settings: SubGridSettings }
   | { type: 'tone-element'; settings: ToneElementSettings }
@@ -254,6 +271,8 @@ export function createControl(id: string, x: number, y: number, type: GridItemTy
     case 'piano-roll': return { ...base, type, label: 'Piano', settings: { color: DEFAULT_PIANO_COLOR, octaves: 1, rootNote: 'C', octaveTranspose: 0, scale: 'chromatic', orientation: 'horizontal', numRows: 1, style: 'pads', pressureMode: 'position' } }
     case 'arpeggiator': return { ...base, type, label: 'Arpeggiator', settings: { color: DEFAULT_GRID_COLOR, enabled: true, style: 'up', rate: '1/8', distance: 12, steps: 0, gate: 0.5, scale: 'chromatic' } }
     case 'output-selector': return { ...base, type, label: 'Output Selector', settings: { index: 0 } }
+    case 'midi-in': return { ...base, type, label: 'MIDI IN', settings: { deviceId: '', channel: 0 } }
+    case 'midi-out': return { ...base, type, label: 'MIDI OUT', settings: { deviceId: '', channel: 1 } }
     case 'sequenced-loop': return { ...base, type, label: 'Loop sequencer', settings: { color: DEFAULT_GRID_COLOR, barLength: 1, clipIndex: 0, armed: false, countIn: false, metronome: false, syncMode: 'sync', quantize: DEFAULT_LOOP_QUANTIZE, recordScope: 'bank', clips: { 0: [] }, automation: { 0: [] } } }
     case 'sub-grid': return {
       ...base,
@@ -449,6 +468,9 @@ export function copyControl(item: GridItem, id: string): GridItem {
     case 'piano-roll': return { ...item, id, settings: { ...item.settings } }
     case 'arpeggiator': return { ...item, id, settings: { ...item.settings } }
     case 'output-selector': return { ...item, id, settings: { ...item.settings } }
+    case 'midi-in': return { ...item, id, settings: { ...item.settings,
+      ...(item.settings.learned ? { learned: item.settings.learned.map((output) => ({ ...output })) } : {}) } }
+    case 'midi-out': return { ...item, id, settings: { ...item.settings } }
     case 'sequenced-loop': return { ...item, id, settings: { ...item.settings,
       clips: Object.fromEntries(Object.entries(item.settings.clips).map(([index, notes]) => [index, notes.map((note) => ({ ...note }))])),
       automation: Object.fromEntries(Object.entries(item.settings.automation).map(([index, events]) => [index, events.map((event) => ({ ...event }))])),

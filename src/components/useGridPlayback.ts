@@ -311,9 +311,9 @@ export function useGridPlayback(options: {
     inputStart ??= startOnInput(options.bankId).finally(() => { inputStart = undefined })
   }
 
-  function captureNote(id: string, note: number, on: boolean, velocity: number, bend?: number, time = Tone.immediate()) {
+  function captureNote(id: string, note: number, on: boolean, velocity: number, bend?: number, time = Tone.immediate(), sourceParameter?: string) {
     if (options.editing() && on) return
-    const event: BankEvent = { kind: 'live-note', bankId: options.bankId, instrumentId: id, note, on, velocity, bend, time }
+    const event: BankEvent = { kind: 'live-note', bankId: options.bankId, instrumentId: id, sourceParameter, note, on, velocity, bend, time }
     if (options.playing()) options.bankEvents.emit(event)
     else {
       if (on) beginInput()
@@ -330,7 +330,7 @@ export function useGridPlayback(options: {
           loopEngine.toggle(loop, options.clock.position(), true)
           updateLoopStatus()
         }
-        loopEngine.record(event.instrumentId, event.note, event.velocity, event.bend, event.on, event.bankId, event.time)
+        loopEngine.record(event.instrumentId, event.note, event.velocity, event.bend, event.on, event.bankId, event.time, event.sourceParameter)
       }
     } else if (event.kind === 'live-automation') {
       if (options.playing()) loopEngine.recordAutomation(event.sourceId, event.parameter, event.value, event.active,
@@ -342,8 +342,8 @@ export function useGridPlayback(options: {
     } else if (event.kind === 'loop-note' && event.bankId === options.bankId) {
       const source = options.layout().items.find((item) => item.id === event.note.instrumentId)
       if (!event.on) loopVoices.delete(event.voiceId)
-      if (source?.type === 'piano-roll') {
-        options.routeNote(source.id, { parameter: 'note', value: event.note.note, on: event.on,
+      if (source?.type === 'piano-roll' || source?.type === 'midi-in') {
+        options.routeNote(source.id, { parameter: event.note.sourceParameter ?? 'note', value: event.note.note, on: event.on,
           velocity: event.note.velocity, bend: event.note.bend, time: event.time })
       } else if (source?.type === 'instrument-pad') {
         if (event.on) loopVoices.set(event.voiceId, { instrumentId: source.id, note: event.note.note, velocity: event.note.velocity, bend: event.note.bend })

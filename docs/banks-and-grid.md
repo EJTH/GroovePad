@@ -19,6 +19,8 @@ Choose **Edit** in the toolbar. In edit mode:
 3. Drag a control to move it, or use its resize handle to resize it. Dropping onto another control offers to swap them.
 4. Remove a control from its settings and confirm the removal. Its contents and connections are also removed.
 
+The Add control picker scrolls when its contents do not fit; presets and commonly used controls appear first.
+
 Choose **Duplicate controls** in the toolbar and drag a control to an empty space to duplicate it. The copy must fit without overlapping another control and does not include its external wires. Duplicated Sequenced Loop controls are disarmed. The tool also works inside SubGrids.
 
 Edit, Duplicate, and Wire mode instructions appear as dismissible notifications at the bottom of the workspace. Grid errors and app-wide notices also appear there. Tap a dismissible notification anywhere to close it.

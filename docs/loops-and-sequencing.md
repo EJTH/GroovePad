@@ -26,9 +26,11 @@ Preview notes and automation curves update at most five times per second and pau
 
 Recording scope controls whether events from the current bank or all banks are captured. The current bank includes controls inside its SubGrids, including surface controls. Loop notes may target instruments in another bank, so complete-project loading is required to preserve those references.
 
+MIDI IN notes and learned pad outputs can be recorded as notes; learned CC movements are recorded as automation. Playback uses the original MIDI IN output and its current wires.
+
 ## Sequenced Loop Editor
 
-The editor represents note rows and automation rows over the clip timeline. Notes store instrument, pitch, velocity, position, duration, and optional pitch bend. Automation stores source, parameter, value, position, and active state.
+The editor represents note rows and automation rows over the clip timeline. Notes store source, pitch, velocity, position, duration, and optional pitch bend and source output. Automation stores source, parameter, value, position, and active state.
 
 Drag a note's start or end handle across multiple grid cells in one gesture to resize it. Resizing snaps to the configured quantisation; moving the start preserves the note's end.
 

@@ -17,11 +17,20 @@ Project settings contain:
 
 - Project name
 - BPM
+- Control update interval
 - Scrolling information text
 - Information scroll speed
-- Session recording format
 
 Changes are saved automatically to local project storage.
+
+## App settings
+
+Open **Menu → Settings** for preferences stored in this browser, independently of projects:
+
+- Sequencer preview line thickness scales note and automation lines.
+- Max control update interval defaults to Auto, which follows the project setting. Choosing an interval overrides the project setting.
+- Audio context latency hint and sample rate take effect after reloading. Leave sample rate blank to use the device default; supported rates vary by browser and device.
+- Session recording format defaults to WAV. Choose a format supported by your browser.
 
 ## New, load, and save
 

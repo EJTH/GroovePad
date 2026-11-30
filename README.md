@@ -21,9 +21,10 @@ GroovePad is a highly customizable, modular, flexible and open-source music groo
 - A fully modular grid where everything can be rearranged and resized with the following elements currently implemented and many more planned:
   - Instruments
   - Knobs, Faders and modwheel
-  - LFOs and Envelopes. LFO control updates, waveform movement, and manual knob and mod-wheel input follow the project control update interval (default: 32nd notes), including when playback is stopped. Sequenced knob and mod-wheel values follow the same interval; audio-rate modulation remains continuous.
+  - LFOs and Envelopes. LFO control updates, waveform movement, and manual knob and mod-wheel input follow the project control update interval (default: 32nd notes), including when playback is stopped. The app Settings can override this interval. Sequenced knob and mod-wheel values follow the same interval; audio-rate modulation remains continuous.
   - Arppegiator (More "MIDI" stuff will be added)
   - Pads, pad grids, piano rolls.
+  - MIDI IN and MIDI OUT controls route note on/off and velocity over grid wires. Enable MIDI in a control, select a device and channel in its settings, and allow browser permission. In MIDI IN settings, use Learn outputs and move knobs or press pads to add wireable CC and individual note outputs; each pad's output note can be changed. Learned pads are excluded from the main Notes output, and learned outputs retain the channel they were learned on. MIDI IN defaults to all channels; MIDI OUT defaults to channel 1. Web MIDI requires a supported browser and HTTPS or localhost. Device selections are saved but MIDI must be enabled again after reload.
   - A loop sequencer that can record notes and automation on any other compoenent!
     - Intuitive loop sequence clip editor.
   - A simple to use grid system with an optional but powerful wire system that lets you route any value, note or signal for advanced synth modulation or even workflows.

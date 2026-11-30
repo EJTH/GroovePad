@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 
 import * as Tone from 'tone'
 import GrooveGrid from './components/GrooveGrid.vue'
 import AboutDialog from './components/AboutDialog.vue'
+import AppSettingsDialog from './components/AppSettingsDialog.vue'
 import SampleAssetsDialog from './components/SampleAssetsDialog.vue'
 import SettingsDialog from './components/UI/SettingsDialog.vue'
 import TempoDialog from './components/TempoDialog.vue'
@@ -19,12 +20,13 @@ import { replaceSampleInBanks, sampleAssetKey, samplesInBanks, type SampleAsset 
 import { BankEventBus } from './sequencedLoop'
 import { keepScreenAwake } from './screenWakeLock'
 import { useTransport } from './composables/useTransport'
-import { RECORDING_FORMATS, startSessionRecording, supportedRecordingFormats, type RecordingFormat } from './audio/sessionRecording'
+import { RECORDING_FORMATS, startSessionRecording, type RecordingFormat } from './audio/sessionRecording'
+import { appSettings, appSettingsError, audioSettingsError } from './appSettings'
 import { version } from '../package.json'
 import { isBeta } from './appChannel'
 import { registerSW } from 'virtual:pwa-register'
 import { cloneLayout, copyBankAsSubGrid, type SubGridClipboard } from './subGridClipboard'
-import { controlUpdateTimingKey, createControlUpdateTiming, DEFAULT_CONTROL_UPDATE_INTERVAL, type ControlUpdateInterval } from './controlUpdate'
+import { controlUpdateTimingKey, createControlUpdateTiming, DEFAULT_CONTROL_UPDATE_INTERVAL, effectiveControlUpdateInterval, type ControlUpdateInterval } from './controlUpdate'
 import { createBankPreset, type GridPreset } from './gridPresets'
 import { useGridPresetLibrary } from './composables/useGridPresetLibrary'
 
@@ -40,9 +42,6 @@ const bpm = ref(120)
 const controlUpdateInterval = ref<ControlUpdateInterval>(DEFAULT_CONTROL_UPDATE_INTERVAL)
 const infoText = ref('')
 const infoScrollSpeed = ref(DEFAULT_INFO_SCROLL_SPEED)
-const supportedFormats = supportedRecordingFormats()
-const defaultRecordingFormat: RecordingFormat = supportedFormats[0] ?? 'wav'
-const recordingFormat = ref<RecordingFormat>(defaultRecordingFormat)
 const infoScroll = ref<HTMLElement | null>(null)
 const infoScrollWidth = ref(0)
 const infoScrollDuration = computed(() => infoScrollWidth.value ? infoScrollWidth.value / infoScrollSpeed.value : 30)
@@ -113,7 +112,6 @@ async function initializeStorage() {
     controlUpdateInterval.value = data.controlUpdateInterval ?? DEFAULT_CONTROL_UPDATE_INTERVAL
     infoText.value = data.infoText ?? ''
     infoScrollSpeed.value = data.infoScrollSpeed ?? DEFAULT_INFO_SCROLL_SPEED
-    recordingFormat.value = data.recordingFormat ?? defaultRecordingFormat
     assets.value = data.assets ?? []
     for (const asset of samplesInBanks(data.banks)) addAsset(asset)
   } catch (error) {
@@ -129,7 +127,7 @@ function saveLocalProject() {
   if (saveTimer !== undefined) window.clearTimeout(saveTimer)
   saveTimer = undefined
   if (!storageReady.value || storageBlocked.value) return
-  const project = { version: 1 as const, projectName: projectName.value, bpm: bpm.value, controlUpdateInterval: controlUpdateInterval.value, infoText: infoText.value, infoScrollSpeed: infoScrollSpeed.value, recordingFormat: recordingFormat.value,
+  const project = { version: 1 as const, projectName: projectName.value, bpm: bpm.value, controlUpdateInterval: controlUpdateInterval.value, infoText: infoText.value, infoScrollSpeed: infoScrollSpeed.value,
     banks: banks.value, selectedBankId: selectedBankId.value, assets: assets.value }
   saveQueue = saveQueue.then(async () => {
     await saveStoredProject(project)
@@ -173,7 +171,7 @@ async function applyUpdate() {
   }
 }
 
-watch([banks, selectedBankId, projectName, bpm, controlUpdateInterval, infoText, infoScrollSpeed, recordingFormat, assets], () => {
+watch([banks, selectedBankId, projectName, bpm, controlUpdateInterval, infoText, infoScrollSpeed, assets], () => {
   if (!storageReady.value || storageBlocked.value) return
   if (saveTimer !== undefined) window.clearTimeout(saveTimer)
   saveTimer = window.setTimeout(saveLocalProject, 300)
@@ -214,6 +212,7 @@ const wiring = computed(() => tool.value === 'wire')
 const toolLabel = computed(() => tool.value ? ({ edit: 'EDIT MODE', duplicate: 'DUPLICATE MODE', wire: 'WIRE MODE', volume: 'VOLUME MODE', repeat: 'NOTE REPEAT' })[tool.value] : '')
 const gridSettingsOpen = ref(false)
 const projectSettingsOpen = ref(false)
+const appSettingsOpen = ref(false)
 const assetsOpen = ref(false)
 const aboutOpen = ref(false)
 const projectError = ref('')
@@ -247,7 +246,7 @@ async function toggleSessionRecording() {
   try {
     await Tone.start()
     if (appUnmounted) return
-    const format = recordingFormat.value
+    const format = appSettings.recordingFormat
     const session = await startSessionRecording(Tone.getContext(), Tone.getDestination(), format, (audio) => {
       sessionRecording = undefined
       recordingState.value = 'idle'
@@ -275,7 +274,8 @@ const { playing, triggeredByInput, metronomeEnabled, transportClock, beat, toggl
   projectError,
 })
 const controlTiming = createControlUpdateTiming({
-  interval: controlUpdateInterval, bpm: () => bpm.value, playing: () => playing.value,
+  interval: computed(() => effectiveControlUpdateInterval(controlUpdateInterval.value, appSettings.controlUpdateInterval)),
+  bpm: () => bpm.value, playing: () => playing.value,
   transportPosition: () => transportClock.position(), now: () => performance.now(),
 })
 watch([bpm, playing], controlTiming.refresh, { flush: 'sync' })
@@ -471,7 +471,7 @@ async function saveProject() {
     let filename = projectName.value.trim().replace(/\s+/g, '_').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+|[. ]+$/g, '') || DEFAULT_PROJECT_NAME
     if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(filename)) filename = `_${filename}`
     const blob = await saveProjectToFile(JSON.parse(JSON.stringify({
-      version: 1, projectName: projectName.value, bpm: bpm.value, controlUpdateInterval: controlUpdateInterval.value, infoText: infoText.value, infoScrollSpeed: infoScrollSpeed.value, recordingFormat: recordingFormat.value,
+      version: 1, projectName: projectName.value, bpm: bpm.value, controlUpdateInterval: controlUpdateInterval.value, infoText: infoText.value, infoScrollSpeed: infoScrollSpeed.value,
       banks: banks.value, selectedBankId: selectedBankId.value, assets: assets.value,
     })))
     const url = URL.createObjectURL(blob)
@@ -520,7 +520,6 @@ function replaceProject(project: SavedProject) {
   controlUpdateInterval.value = project.controlUpdateInterval ?? DEFAULT_CONTROL_UPDATE_INTERVAL
   infoText.value = project.infoText ?? ''
   infoScrollSpeed.value = project.infoScrollSpeed ?? DEFAULT_INFO_SCROLL_SPEED
-  recordingFormat.value = project.recordingFormat ?? defaultRecordingFormat
   assets.value = project.assets ?? []
   for (const asset of samplesInBanks(project.banks)) addAsset(asset)
   workspaceRevision.value++
@@ -716,6 +715,7 @@ onUnmounted(() => {
             <button type="button" :disabled="busy" @click="saveProject(); menuOpen = false">Save project</button>
             <button type="button" @click="assetsOpen = true; menuOpen = false">Manage assets</button>
             <button type="button" @click="projectSettingsOpen = true; menuOpen = false">Project settings</button>
+            <button type="button" @click="appSettingsOpen = true; menuOpen = false">Settings</button>
             <p>View</p>
             <button type="button" :aria-pressed="fullScreen" @click="toggleFullScreen(); menuOpen = false">
               {{ fullScreen ? 'Exit full screen' : 'Enter full screen' }}
@@ -747,6 +747,8 @@ onUnmounted(() => {
       <button v-if="storageBlocked" type="button" class="toast-action" @click="replaceInvalidProject">Replace saved project</button>
     </ToastMessage>
     <ToastMessage v-if="recordingError" :message="recordingError" kind="error" dismissible @dismiss="recordingError = ''" />
+    <ToastMessage v-if="appSettingsError" :message="appSettingsError" kind="error" />
+    <ToastMessage v-if="audioSettingsError" :message="audioSettingsError" kind="error" />
     <ToastMessage v-if="projectError" :message="projectError" kind="error" dismissible @dismiss="projectError = ''" />
     <ToastMessage v-if="presetNotice" :message="presetNotice" dismissible @dismiss="presetNotice = ''" />
     <ToastMessage v-if="!selectedBank" message="No banks yet. Select + above to add one." kind="hint" dismissible />
@@ -803,6 +805,7 @@ onUnmounted(() => {
       />
     </section>
     <SampleAssetsDialog v-if="assetsOpen" @close="assetsOpen = false" />
+    <AppSettingsDialog v-if="appSettingsOpen" @close="appSettingsOpen = false" />
     <AboutDialog v-if="aboutOpen" :version="version" :busy="busy" @close="aboutOpen = false" @load-demo="loadDemoProject" />
     <SettingsDialog v-if="addBankDialog" :title="addBankDialog === 'choices' ? 'Add Bank' : 'Add bank from preset'" @close="addBankDialog = null">
       <template v-if="addBankDialog === 'choices'">
@@ -932,6 +935,6 @@ onUnmounted(() => {
       </div>
     </SettingsDialog>
     <TempoDialog v-if="projectSettingsOpen" v-model:project-name="projectName" v-model:bpm="bpm" v-model:control-update-interval="controlUpdateInterval" v-model:info-text="infoText" v-model:info-scroll-speed="infoScrollSpeed"
-      v-model:recording-format="recordingFormat" :supported-formats="supportedFormats" @close="projectSettingsOpen = false" />
+      @close="projectSettingsOpen = false" />
   </main>
 </template>

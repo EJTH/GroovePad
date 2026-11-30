@@ -4,6 +4,10 @@ export const CONTROL_UPDATE_INTERVALS = ['1/4', '1/8', '1/16', '1/32'] as const
 export type ControlUpdateInterval = typeof CONTROL_UPDATE_INTERVALS[number]
 export const DEFAULT_CONTROL_UPDATE_INTERVAL: ControlUpdateInterval = '1/32'
 
+export function effectiveControlUpdateInterval(project: ControlUpdateInterval, override: 'auto' | ControlUpdateInterval): ControlUpdateInterval {
+  return override === 'auto' ? project : override
+}
+
 export interface ControlUpdateTiming {
   interval: Readonly<Ref<ControlUpdateInterval>>
   position: (time: number) => number

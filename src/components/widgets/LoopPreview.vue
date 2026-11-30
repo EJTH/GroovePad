@@ -2,6 +2,7 @@
 import { ref, shallowRef, watch, type Ref } from 'vue'
 import type { GridItem, LoopAutomation, LoopNote } from '../../grid'
 import { useVisualRefresh } from '../../composables/useVisualRefresh'
+import { appSettings } from '../../appSettings'
 
 const props = defineProps<{
   item: Extract<GridItem, { type: 'sequenced-loop' }>
@@ -69,7 +70,7 @@ watch([() => visible.value ? currentPlayhead() : undefined, visible], ([playhead
 </script>
 
 <template>
-<svg ref="element" class="loop-preview" viewBox="0 0 100 60" preserveAspectRatio="none" aria-hidden="true">
+<svg ref="element" class="loop-preview" :style="{ '--preview-thickness': appSettings.previewThickness }" viewBox="0 0 100 60" preserveAspectRatio="none" aria-hidden="true">
   <g v-memo="[preview]">
     <line v-for="x in preview.barLines" :key="`bar-${x}`" class="loop-preview-grid" :x1="x" :x2="x" y1="0" y2="60" />
     <line v-for="y in preview.octaveLines" :key="`octave-${y}`" class="loop-preview-grid" x1="0" x2="100" :y1="y" :y2="y" />
@@ -87,7 +88,7 @@ watch([() => visible.value ? currentPlayhead() : undefined, visible], ([playhead
 <style>
 .loop-preview { position: relative; display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; pointer-events: none; }
 .loop-preview-grid { fill: none; stroke: color-mix(in srgb, var(--loop-color) 20%, transparent); stroke-width: .6; vector-effect: non-scaling-stroke; }
-.loop-preview-curve { fill: none; stroke: var(--loop-color); stroke-width: 1.5; opacity: .8; vector-effect: non-scaling-stroke; }
-.loop-preview-note { stroke: var(--loop-color); stroke-width: 8; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.loop-preview-curve { fill: none; stroke: var(--loop-color); stroke-width: calc(1.5px * var(--preview-thickness)); opacity: .8; vector-effect: non-scaling-stroke; }
+.loop-preview-note { stroke: var(--loop-color); stroke-width: calc(8px * var(--preview-thickness)); stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .loop-preview-playhead { stroke: #fff; stroke-width: .8; vector-effect: non-scaling-stroke; }
 </style>

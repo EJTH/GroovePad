@@ -4,12 +4,12 @@
 import { MAX_LOOP_CLIP_INDEX, type LoopAutomation, type LoopNote, type LoopRow, type SequencedLoopSettings } from './grid'
 
 export function rowKey(row: LoopRow, bankId = '') {
-  return row.kind === 'note' ? JSON.stringify(['note', row.bankId ?? bankId, row.instrumentId, row.note])
+  return row.kind === 'note' ? JSON.stringify(['note', row.bankId ?? bankId, row.instrumentId, row.note, row.sourceParameter ?? 'note'])
     : JSON.stringify(['automation', row.bankId ?? bankId, row.sourceId, row.parameter])
 }
 
 export function noteRow(note: LoopNote): LoopRow {
-  return { kind: 'note', bankId: note.bankId, instrumentId: note.instrumentId, note: note.note }
+  return { kind: 'note', bankId: note.bankId, instrumentId: note.instrumentId, sourceParameter: note.sourceParameter, note: note.note }
 }
 
 export function automationRow(event: LoopAutomation): LoopRow {

@@ -634,6 +634,12 @@ button:focus-visible {
   padding: 16px;
 }
 
+.add-control-dialog {
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+}
+.add-control-dialog .dialog-body { overscroll-behavior: contain; }
+
 .control-picker-hint {
   margin: 0 0 14px;
   color: var(--muted);

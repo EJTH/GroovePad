@@ -85,6 +85,12 @@ export function outputs(item: GridItem): ParameterMetadata[] {
     case 'lfo': return [{ id: 'value', label: 'Modulation', kind: 'number', min: -1, max: 1 }]
     case 'mod-wheel': return [{ id: 'value', label: 'Position', kind: 'number', min: item.settings.autoCenter ? -1 : 0, max: 1 }]
     case 'piano-roll': return [{ id: 'note', label: 'Notes', kind: 'note' }, velocityOutput, pressureOutput]
+    case 'midi-in': return [
+      { id: 'note', label: 'Notes', kind: 'note' },
+      ...(item.settings.learned ?? []).map((output): ParameterMetadata => output.kind === 'cc'
+        ? { id: output.id, label: output.label, kind: 'number', min: 0, max: 127 }
+        : { id: output.id, label: output.label, kind: 'note' }),
+    ]
     case 'arpeggiator': return [{ id: 'note', label: 'Notes', kind: 'note' }, velocityOutput]
     case 'output-selector': return [
       { id: 'value', label: 'Number', kind: 'number', min: 0, max: 127 },
@@ -120,6 +126,7 @@ export function outputs(item: GridItem): ParameterMetadata[] {
 
 export function inputs(item: GridItem): ParameterMetadata[] {
   switch (item.type) {
+    case 'midi-out': return [{ id: 'note', label: 'Note input', kind: 'note' }]
     case 'output-selector': return [
       { id: 'value', label: 'Number', kind: 'number', min: 0, max: 127 },
       { id: 'note', label: 'Notes', kind: 'note' },

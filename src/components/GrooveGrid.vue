@@ -37,6 +37,8 @@ import { useGridPlayback } from './useGridPlayback'
 import { useGridAudioGraph } from './useGridAudioGraph'
 import { useGridWiring } from './useGridWiring'
 import { useGridNoteRouting, type BoundaryNote, type BoundaryNoteEvent } from './useGridNoteRouting'
+import { useGridMidi } from './useGridMidi'
+import MidiControl from './widgets/MidiControl.vue'
 import { useGridSelectorRouting } from './useGridSelectorRouting'
 import { useGridNumericBoundary } from './useGridNumericBoundary'
 import { useSubgridPresetPicker } from './useSubgridPresetPicker'
@@ -94,6 +96,7 @@ const noteRouting = useGridNoteRouting({
   emitBoundaryOutput: (portId, output) => emit('boundaryOutput', portId, output),
   emitOutput: (itemId, output) => emit('output', itemId, output),
   handleOutput: (item, output) => handleOutput(item, output),
+  midiNote: (targetId, sourceId, output) => midi.note(targetId, sourceId, output),
   recordedNotes: (id) => recordedNotes(id),
   setInstrumentNotes: (id, time) => instrumentPadDisplays.get(id)?.setPlaybackNotes(
     noteRouting.receivedNotes(id), recordedNotes(id), time),
@@ -245,6 +248,20 @@ onBeforeUnmount(() => {
 const clock = props.transportClock ?? new TransportClock()
 const bankId = props.bankId ?? ''
 const bankEvents = props.bankEvents ?? new BankEventBus()
+const midiAutomationTimers = new Map<string, ReturnType<typeof setTimeout>>()
+function endMidiAutomation(id: string, parameter: string) {
+  const key = JSON.stringify([id, parameter])
+  const timer = midiAutomationTimers.get(key)
+  if (timer !== undefined) clearTimeout(timer)
+  midiAutomationTimers.delete(key)
+  bankEvents.emit({ kind: 'live-automation-end', bankId, sourceId: id, parameter })
+}
+onBeforeUnmount(() => {
+  for (const key of [...midiAutomationTimers.keys()]) {
+    const [id, parameter] = JSON.parse(key) as [string, string]
+    endMidiAutomation(id, parameter)
+  }
+})
 const uncachedDrums = computed(() => uncachedDrumIds(props.layout, bankId, props.banks, props.ownerSettings?.exposedPorts))
 const {
   loopEngine, loopAutomation, liveControls, loopStatus, loopPlayheads, loopEditorPlayheads, effectiveSignals, automationItems, displayItems, startArmedLoops, loopGesture, loopKeyDown, toggleLoop,
@@ -763,7 +780,7 @@ function handleOutput(item: GridItem, output: ParameterOutput, user = false) {
   }
   const inputAttack = user && ((original.type === 'pad' || original.type === 'instrument-pad') &&
     output.parameter === 'gate' && output.value > 0 ||
-    original.type === 'piano-roll' && output.parameter === 'note' && output.on === true)
+    (original.type === 'piano-roll' || original.type === 'midi-in') && output.on === true)
   if (inputAttack) {
     if (!props.playing) beginInput()
     else {
@@ -802,14 +819,23 @@ function handleOutput(item: GridItem, output: ParameterOutput, user = false) {
   const recordable = (original.type !== 'knob' && original.type !== 'mod-wheel') || original.settings.recordAutomation
   const touched = wasActive || liveControls.has(item.id) ||
     (user && output.parameter === 'velocity' && (original.type === 'pad' || original.type === 'instrument-pad' || original.type === 'piano-roll')) ||
+    (user && original.type === 'midi-in' && sourceParameter?.kind === 'number') ||
     (delayedTime !== undefined && user && output.parameter === 'gate')
   const recordPressure = output.parameter !== 'pressure' || isRoutedOutput(item.id, 'pressure')
   if (props.playing && !props.editing && recordable && recordPressure && recordVelocity && recordGate && touched &&
     (user || output.user) && (original.type !== 'knob' || output.pointer === true) && sourceParameter?.kind === 'number') {
     bankEvents.emit({ kind: 'live-automation', bankId, sourceId: item.id, parameter: output.parameter,
       value: original.type === 'knob' && output.parameter === 'value' ? original.settings.value : output.value, active: output.active,
-      motion: output.parameter === 'pressure' || ((original.type === 'knob' || original.type === 'mod-wheel') && output.parameter === 'value'),
+      motion: output.parameter === 'pressure' || original.type === 'midi-in' ||
+        ((original.type === 'knob' || original.type === 'mod-wheel') && output.parameter === 'value'),
       time: delayedTime })
+    if (original.type === 'midi-in') {
+      const key = JSON.stringify([item.id, output.parameter])
+      const previous = midiAutomationTimers.get(key)
+      if (previous !== undefined) clearTimeout(previous)
+      if (output.active === false) endMidiAutomation(item.id, output.parameter)
+      else midiAutomationTimers.set(key, setTimeout(() => endMidiAutomation(item.id, output.parameter), 200))
+    }
   }
   if (props.playing && trackPressure && (user || output.user) && sourceParameter?.kind === 'number' && !liveControls.has(item.id)) {
     atAudioTime(() => markManualOverride(item.id, output.parameter))
@@ -817,8 +843,9 @@ function handleOutput(item: GridItem, output: ParameterOutput, user = false) {
   emit('output', item.id, output)
   if (!sourceParameter || sourceParameter.kind !== 'note') return
   if (output.on) void Tone.start().catch((error: unknown) => console.error('Could not start audio:', error))
-  if (user && original.type === 'piano-roll' && output.on !== undefined) {
-    captureNote(original.id, output.value, output.on, output.velocity ?? 100, output.bend, output.time)
+  if (user && (original.type === 'piano-roll' || original.type === 'midi-in') && output.on !== undefined) {
+    captureNote(original.id, output.value, output.on, output.velocity ?? 100, output.bend, output.time,
+      original.type === 'midi-in' ? output.parameter : undefined)
   }
   routeNote(item.id, output)
 }
@@ -881,6 +908,7 @@ watch(routedPadSignalKeys, (keys) => {
   }
 }, { immediate: true, flush: 'sync' })
 
+const midi = useGridMidi(() => props.layout, (item, output) => handleOutput(item, output, true))
 noteRouting.start()
 selectorRouting.start()
 
@@ -981,6 +1009,7 @@ function removeWire(connection: Connection) {
       parameter: connection.sourceParameter, value: Number(key.slice(prefix.length)), on: false, velocity: note.velocity,
     }, connection, connection.id)
   }
+  midi.releaseWire(connection.id)
   props.layout.connections.splice(props.layout.connections.indexOf(connection), 1)
   for (const key of activeNotes.keys()) if (key.startsWith(prefix)) activeNotes.delete(key)
 }
@@ -1109,6 +1138,7 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
             <LFO v-else-if="item.type === 'lfo'" :label="item.label" :settings="item.settings" :bpm="bpm" :playing="playing" :transport-clock="transportClock" :source-id="item.id" :sample-lfo="sampleLfo" :publish-value="(value, available) => publishLfo(item, value, available)" />
             <ModWheel v-else-if="item.type === 'mod-wheel'" :label="item.label" :settings="item.settings" :rotated="item.orientation === 'vertical'" :automation-value="displayedAutomation(item.id, 'value')" @output="handleOutput(item, $event)" @activity="controlActivity(item.id, $event)" />
             <PianoRoll v-else-if="item.type === 'piano-roll' && original.type === 'piano-roll'" :label="original.label" :settings="original.settings" :rotated="original.orientation === 'vertical'" :repeat-division="repeatDivision" :bpm="bpm" :playing="playing" :transport-clock="clock" v-on="controlOutputListeners(item.id)" />
+            <MidiControl v-else-if="original.type === 'midi-in' || original.type === 'midi-out'" :item="original" />
             <InstrumentPad v-else-if="item.type === 'instrument-pad' && original.type === 'instrument-pad'" :ref="instrumentPadDisplayRef(item.id)" :key="original.settings.instrumentType" :label="original.label" :settings="original.settings" :audio-output="audioGraph?.getOutput(item.id)" :audio-unavailable="!audioGraph?.getOutput(item.id)" :disabled="!audioGraph?.getOutput(item.id)" :cache-drums="!editing && !settingsOpen && !uncachedDrums.has(item.id)" :filter-frequency-signal="audioGraph?.getInstrumentFilterFrequency(item.id)" :set-filter-frequency="(value) => audioGraph?.setInstrumentFilterFrequency(item.id, value)" :rotated="original.orientation === 'vertical'" :repeat-division="repeatDivision" :bpm="bpm" :playing="playing" :transport-clock="clock" v-on="instrumentPadListeners(item.id)" />
             <OutputSelector v-else-if="item.type === 'output-selector'" :label="item.label"
               :destination="selectorDestination(item)" :value="selectorValue(item)"
@@ -1279,7 +1309,7 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
       </form>
     </SettingsDialog>
 
-    <SettingsDialog v-if="addPosition" :title="presetPickerOpen ? 'Add SubGrid preset' : 'Add control'" @close="addPosition = null">
+    <SettingsDialog v-if="addPosition" class="add-control-dialog" :title="presetPickerOpen ? 'Add SubGrid preset' : 'Add control'" @close="addPosition = null">
       <p class="control-picker-hint">{{ presetPickerOpen ? 'Choose a SubGrid preset to add.' : 'Choose a control to add to your grid.' }}</p>
       <p v-if="message" class="grid-message" role="alert">{{ message }}</p>
       <template v-if="presetPickerOpen">
@@ -1298,18 +1328,19 @@ function audioPortsForSubGrid(item: Extract<GridItem, { type: 'sub-grid' }>): Bo
       </div>
       </template>
       <div v-else class="control-picker">
-        <button v-if="subGridClipboard" type="button" class="control-picker-button" @click="pasteSubGrid">
-          <span><strong>Paste SubGrid</strong><small>{{ subGridClipboard.title }}</small></span>
-        </button>
         <button v-if="presetStore" type="button" class="control-picker-button" @click="openPresetPicker">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h11v11H3zM3 9.5h11M8.5 4v11M18 13v8M14 17h8" /></svg>
           <span><strong>Add preset</strong><small>Personal and factory SubGrids</small></span>
         </button>
-        <button v-for="control in controlTypes" :key="control.type" type="button" class="control-picker-button"
-          @click="chooseControlType(control.type)">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="control.icon" /></svg>
-          <span><strong>{{ control.label }}</strong><small>{{ control.description }}</small></span>
-        </button>
+        <template v-for="control in controlTypes" :key="control.type">
+          <button v-if="control.type === 'sub-grid' && subGridClipboard" type="button" class="control-picker-button" @click="pasteSubGrid">
+            <span><strong>Paste SubGrid</strong><small>{{ subGridClipboard.title }}</small></span>
+          </button>
+          <button type="button" class="control-picker-button" @click="chooseControlType(control.type)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="control.icon" /></svg>
+            <span><strong>{{ control.label }}</strong><small>{{ control.description }}</small></span>
+          </button>
+        </template>
       </div>
     </SettingsDialog>
 

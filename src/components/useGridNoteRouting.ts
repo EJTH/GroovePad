@@ -35,6 +35,7 @@ export function useGridNoteRouting(options: {
   emitBoundaryOutput: (portId: string, output: ParameterOutput) => void
   emitOutput: (itemId: string, output: ParameterOutput) => void
   handleOutput: (item: GridItem, output: ParameterOutput) => void
+  midiNote: (targetId: string, sourceId: string, output: ParameterOutput) => void
   recordedNotes: (id: string) => HeldNote[]
   setInstrumentNotes: (id: string, time: number) => void
 }) {
@@ -71,7 +72,7 @@ export function useGridNoteRouting(options: {
       const targetParameter = target && inputs(target).find((parameter) => parameter.id === connection.targetParameter)
       if (!target || !targetParameter) continue
       if (targetParameter.kind !== 'note' ||
-        !['pad', 'instrument-pad', 'arpeggiator', 'output-selector', 'tone-element', 'sub-grid'].includes(target.type)) continue
+        !['pad', 'instrument-pad', 'arpeggiator', 'output-selector', 'tone-element', 'sub-grid', 'midi-out'].includes(target.type)) continue
       const key = `${connection.id}:${output.value}`
       const previous = activeNotes.get(key)
       const count = previous?.count ?? 0
@@ -86,6 +87,9 @@ export function useGridNoteRouting(options: {
         activeNotes.set(key, { ...previous!, count: count - 1 })
       } else {
         activeNotes.delete(key)
+      }
+      if (target.type === 'midi-out' && (output.on === true || (output.on === false && count > 0))) {
+        options.midiNote(target.id, `wire:${connection.id}`, output)
       }
       if (output.on && (target.type === 'pad' || target.type === 'instrument-pad')) {
         options.handleOutput(target, { parameter: 'velocity', value: output.velocity ?? 100, time: output.time })
@@ -259,6 +263,10 @@ export function useGridNoteRouting(options: {
         }
         if (target?.type === 'instrument-pad') {
           options.setInstrumentNotes(target.id, event.time)
+        } else if (target?.type === 'midi-out') {
+          options.midiNote(target.id, `boundary:${key}`, {
+            parameter: 'note', value: event.note, on: event.on, velocity: event.velocity, time: event.time,
+          })
         } else if (target?.type === 'output-selector') {
           routeNote(target.id, {
             parameter: 'note', value: event.note, on: event.on, velocity: event.velocity,

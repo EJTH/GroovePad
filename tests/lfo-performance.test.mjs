@@ -55,6 +55,7 @@ test('audio graph refreshes only for relevant signal changes', async () => {
     modules.tone = { immediate: () => 0 }
     modules['../audio/bankAudio'] = { BankAudio: class {
       update(layout, boundary, options) { updates.push(options); return false }
+      getModulationWires() { return new Set() }
       isModulationDriven() { return false }
       dispose() {}
     } }

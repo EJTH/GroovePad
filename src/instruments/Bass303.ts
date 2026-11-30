@@ -13,6 +13,7 @@ export class Bass303 implements InstrumentInstance {
   private filterFrequencySignal?: Tone.Signal
   private activeNote: number | undefined
   private pitchBend = 0
+  private lastAttack?: { requested: number; scheduled: number }
 
   constructor(params: Partial<Bass303Params>, output?: Tone.InputNode) {
     this.params = {
@@ -53,14 +54,23 @@ export class Bass303 implements InstrumentInstance {
   }
 
   trigger(velocity: number, note = 60, time = Tone.immediate()): void {
-    this.activeNote = note
+    const requested = Math.max(time, this.synth.context.currentTime)
+    let scheduled = requested
+    if (this.lastAttack && requested >= this.lastAttack.requested &&
+      requested <= this.lastAttack.scheduled + 0.000001) {
+      scheduled = this.lastAttack.scheduled + Math.max(this.synth.sampleTime, 0.000002)
+    }
     const pitch = Math.max(0, Math.min(127, note + this.params.transpose + this.pitchBend))
-    this.synth.triggerAttack(Tone.Frequency(pitch, 'midi').toFrequency(), time, velocity / 127)
+    this.synth.triggerAttack(Tone.Frequency(pitch, 'midi').toFrequency(), scheduled, velocity / 127)
+    this.activeNote = note
+    this.lastAttack = { requested, scheduled }
   }
 
   release(_id?: string, time = Tone.immediate()): void {
     this.activeNote = undefined
-    this.synth.triggerRelease(time)
+    const attack = this.lastAttack
+    const releaseTime = attack && time >= attack.requested && time < attack.scheduled ? attack.scheduled : time
+    this.synth.triggerRelease(releaseTime)
   }
 
   setPitchBend(semitones: number, time = Tone.immediate()): void {

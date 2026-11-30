@@ -20,4 +20,5 @@ export async function loadGridComposables(modules, vueMock) {
     })
     modules[`./${name}`] = module.exports
   }
+  modules['./useGridMidi'] = { useGridMidi: () => ({ note() {}, releaseWire() {} }) }
 }

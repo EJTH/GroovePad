@@ -6,7 +6,7 @@ import { automationRow, noteRow, rowKey } from './loopRows'
 import * as Tone from 'tone'
 
 export type BankEvent =
-  | { kind: 'live-note'; bankId: string; instrumentId: string; note: number; velocity: number; bend?: number; on: boolean; time?: number }
+  | { kind: 'live-note'; bankId: string; instrumentId: string; sourceParameter?: string; note: number; velocity: number; bend?: number; on: boolean; time?: number }
   | { kind: 'live-automation'; bankId: string; sourceId: string; parameter: string; value: number; active?: boolean; motion?: boolean; time?: number }
   | { kind: 'live-automation-start'; bankId: string; sourceId: string; parameter: string; value: number }
   | { kind: 'live-automation-end'; bankId: string; sourceId: string; parameter: string }
@@ -513,16 +513,17 @@ export class SequencedLoopEngine {
     }
   }
 
-  record(instrumentId: string, note: number, velocity: number, bend: number | undefined, on: boolean, bankId = this.bankId, audioTime?: number) {
+  record(instrumentId: string, note: number, velocity: number, bend: number | undefined, on: boolean, bankId = this.bankId, audioTime?: number, sourceParameter?: string) {
     if (!this.scheduled) this.tick()
     const now = audioTime === undefined ? this.position() : this.transport.getTicksAtTime(audioTime) / this.transport.PPQ
     for (const loop of this.loops()) {
-      const key = JSON.stringify([loop.id, bankId, instrumentId, note])
+      const key = JSON.stringify([loop.id, bankId, instrumentId, note, sourceParameter ?? 'note'])
       if (on && loop.settings.armed && (loop.settings.recordScope === 'all' || this.sameBank(bankId, this.bankId))) {
         const state = this.states.get(loop.id)
         const index = state && !state.pending ? state.index : this.clipIndex(loop)
         const recording: Recording = { index, start: now, origin: state && !state.pending ? state.origin : 0, quantize: loop.settings.quantize,
-          note: { instrumentId, note, velocity, ...(bankId !== this.bankId ? { bankId } : {}), ...(bend === undefined ? {} : { bend }) } }
+          note: { instrumentId, note, velocity, ...(sourceParameter && sourceParameter !== 'note' ? { sourceParameter } : {}),
+            ...(bankId !== this.bankId ? { bankId } : {}), ...(bend === undefined ? {} : { bend }) } }
         const pending = this.recordings.get(key) ?? []
         pending.push(recording)
         this.recordings.set(key, pending)

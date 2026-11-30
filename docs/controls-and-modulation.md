@@ -2,7 +2,7 @@
 
 ## Control types
 
-The grid control picker provides nine control families:
+The grid control picker provides these control families:
 
 | Control | Purpose |
 | --- | --- |
@@ -12,6 +12,8 @@ The grid control picker provides nine control families:
 | LFO | Produce a periodic modulation signal |
 | Mod Wheel | Produce manual modulation |
 | Piano Roll | Play pitched notes |
+| MIDI IN | Receive notes and learned controller outputs |
+| MIDI OUT | Send notes to a MIDI device |
 | Arpeggiator | Transform held notes into a sequence |
 | Output Selector | Select among output destinations |
 | Loop Sequencer | Record and play clips |
@@ -24,6 +26,8 @@ LFO hold is no longer available; previously recorded hold automation has no effe
 For a Pad, position-based velocity and pressure reach their maximum in the bottom 20% of the pad. When rotated, this region is on the left. Pressure-sensitive input uses the reported pressure instead.
 
 Knob dragging uses at least 100 pixels for the full range, or one pixel per step when that requires more travel.
+
+For MIDI IN, select a device and choose **Learn outputs**, then move knobs or press pads. Learned CC controls provide numeric outputs; learned pads provide separate note outputs with editable output notes and are excluded from the main Notes output. Learned mappings retain their MIDI channel. Remove their wires and exposed ports before deleting them.
 
 ## Wiring controls
 
@@ -44,7 +48,7 @@ Selectors, SubGrid boundaries, other instrument settings, oscillator and noise s
 
 ## Automation
 
-Knobs, mod wheels, LFOs, piano rolls, arpeggiators, instrument pads, and loop sequencers expose parameters that can be used by modulation and loop automation. When a loop records automation, the source and parameter are stored alongside note events and replayed with the selected clip.
+Knobs, mod wheels, LFOs, piano rolls, MIDI IN controls, arpeggiators, instrument pads, and loop sequencers expose parameters that can be used by modulation and loop automation. When a loop records automation, the source and parameter are stored alongside note events and replayed with the selected clip.
 
 ## Note repeat
 

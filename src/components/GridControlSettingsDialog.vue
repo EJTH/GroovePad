@@ -11,6 +11,7 @@ import LFOSettingsPanel from './widgets/LFOSettingsPanel.vue'
 import ModWheelSettingsPanel from './widgets/ModWheelSettingsPanel.vue'
 import PianoRollSettingsPanel from './widgets/PianoRollSettingsPanel.vue'
 import ArpeggiatorSettingsPanel from './widgets/ArpeggiatorSettingsPanel.vue'
+import MidiSettingsPanel from './widgets/MidiSettingsPanel.vue'
 import SequencedLoopSettingsPanel from './widgets/SequencedLoopSettingsPanel.vue'
 import ToneElementSettingsPanel from './widgets/tone/ToneElementSettingsPanel.vue'
 import SubGridSettingsPanel from './widgets/SubGridSettingsPanel.vue'
@@ -391,6 +392,8 @@ function canSetModulationAmount(connection: Connection) {
         <ModWheelSettingsPanel v-else-if="liveItem.type === 'mod-wheel'" :draft="liveItem" />
         <PianoRollSettingsPanel v-else-if="liveItem.type === 'piano-roll' && draft.type === 'piano-roll'" :draft="liveItem" :base-draft="draft" />
         <ArpeggiatorSettingsPanel v-else-if="liveItem.type === 'arpeggiator'" :draft="liveItem" />
+        <MidiSettingsPanel v-else-if="liveItem.type === 'midi-in' || liveItem.type === 'midi-out'" :draft="liveItem"
+          :layout="layout" :owner-settings="ownerSettings" />
         <SequencedLoopSettingsPanel v-else-if="draft.type === 'sequenced-loop'" :draft="draft" :layout="layout" :banks="banks" :bank-id="bankId"
           :playhead="loopPlayhead" :playhead-source="loopPlayheadSource" @arm-change="emit('armChange', $event)"
           @fullscreen-change="sequenceFullscreen = $event" />

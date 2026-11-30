@@ -9,9 +9,9 @@ test('session recording saves chunks and disconnects only its recording branch',
     const { startSessionRecording } = await server.ssrLoadModule('/src/audio/sessionRecording.ts')
     let recorder
     globalThis.MediaRecorder = class {
-      static isTypeSupported(type) { return type === 'audio/ogg;codecs=opus' }
+      static isTypeSupported(type) { return type === 'audio/webm;codecs=opus' }
       state = 'inactive'
-      mimeType = 'audio/ogg;codecs=opus'
+      mimeType = 'audio/webm;codecs=opus'
       constructor(stream, options) { this.stream = stream; this.options = options; recorder = this }
       start(timeslice) { this.state = 'recording'; this.timeslice = timeslice }
       stop() { this.state = 'inactive' }
@@ -25,18 +25,18 @@ test('session recording saves chunks and disconnects only its recording branch',
     }
     let result
     const errors = []
-    const session = await startSessionRecording({ createMediaStreamDestination: () => destination }, output, 'ogg',
+    const session = await startSessionRecording({ createMediaStreamDestination: () => destination }, output, 'webm-opus',
       (blob) => { result = blob }, (error) => errors.push(error.message))
     assert.equal(recorder.stream, destination.stream)
-    assert.equal(recorder.options.mimeType, 'audio/ogg;codecs=opus')
+    assert.equal(recorder.options.mimeType, 'audio/webm;codecs=opus')
     assert.equal(recorder.timeslice, 1000)
     assert.deepEqual(connections, new Set(['speakers', destination]))
-    recorder.ondataavailable({ data: new Blob(['first'], { type: 'audio/ogg' }) })
+    recorder.ondataavailable({ data: new Blob(['first'], { type: 'audio/webm' }) })
     session.stop()
     recorder.ondataavailable({ data: new Blob(['second']) })
     recorder.onstop()
     assert.equal(await result.text(), 'firstsecond')
-    assert.equal(result.type, 'audio/ogg;codecs=opus')
+    assert.equal(result.type, 'audio/webm;codecs=opus')
     assert.deepEqual(connections, new Set(['speakers']))
     assert.equal(stopped, 1)
     assert.deepEqual(errors, [])
@@ -55,9 +55,9 @@ test('session recording reports failures and cleans up audio resources', async (
     const { startSessionRecording } = await server.ssrLoadModule('/src/audio/sessionRecording.ts')
     let recorder
     globalThis.MediaRecorder = class {
-      static isTypeSupported(type) { return type === 'audio/ogg;codecs=opus' }
+      static isTypeSupported(type) { return type === 'audio/webm;codecs=opus' }
       state = 'inactive'
-      mimeType = 'audio/ogg'
+      mimeType = 'audio/webm;codecs=opus'
       constructor() { recorder = this }
       start() { this.state = 'recording' }
       stop() { this.state = 'inactive' }
@@ -70,19 +70,19 @@ test('session recording reports failures and cleans up audio resources', async (
     const complete = () => assert.fail('Failed recordings must not be downloaded')
     const fail = (error) => errors.push(error.message)
 
-    await startSessionRecording(context, output, 'ogg', complete, fail)
+    await startSessionRecording(context, output, 'webm-opus', complete, fail)
     recorder.onerror({ error: new Error('encoder failed') })
     recorder.onstop()
     assert.match(errors[0], /encoder failed/)
     assert.equal(tracksStopped, 1)
     assert.equal(disconnected, 1)
 
-    await startSessionRecording(context, output, 'ogg', complete, fail)
+    await startSessionRecording(context, output, 'webm-opus', complete, fail)
     recorder.state = 'inactive'
     recorder.onstop()
     assert.match(errors[1], /unexpectedly/)
 
-    const session = await startSessionRecording(context, output, 'ogg', complete, fail)
+    const session = await startSessionRecording(context, output, 'webm-opus', complete, fail)
     session.stop()
     recorder.onstop()
     assert.match(errors[2], /empty/)
@@ -155,15 +155,18 @@ test('format choices reflect browser support and reject unsupported selections',
   try {
     const { supportedRecordingFormats, startSessionRecording } = await server.ssrLoadModule('/src/audio/sessionRecording.ts')
     globalThis.MediaRecorder = class {
-      static isTypeSupported(type) { return type === 'audio/ogg;codecs=opus' || type === 'audio/mp4' }
+      static isTypeSupported(type) {
+        return type === 'audio/webm;codecs=opus' || type === 'audio/mp4;codecs=mp4a.40.2' ||
+          type === 'audio/x-matroska;codecs=opus'
+      }
     }
     globalThis.AudioWorkletNode = class {}
     globalThis.isSecureContext = true
-    assert.deepEqual(supportedRecordingFormats(), ['ogg', 'wav', 'm4a'])
+    assert.deepEqual(supportedRecordingFormats(), ['webm-opus', 'mp4', 'matroska-opus', 'wav'])
     globalThis.isSecureContext = false
-    assert.deepEqual(supportedRecordingFormats(), ['ogg', 'm4a'])
+    assert.deepEqual(supportedRecordingFormats(), ['webm-opus', 'mp4', 'matroska-opus'])
     await assert.rejects(startSessionRecording({}, {}, 'wav', () => {}, () => {}), /not supported/)
-    await assert.rejects(startSessionRecording({}, {}, 'mp3', () => {}, () => {}), /not supported/)
+    await assert.rejects(startSessionRecording({}, {}, 'ogg', () => {}, () => {}), /not supported/)
   } finally {
     globalThis.MediaRecorder = originalRecorder
     globalThis.AudioWorkletNode = originalWorklet

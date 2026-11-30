@@ -4,7 +4,7 @@ Session recording captures GroovePad's audio output while you perform. It is sep
 
 ## Record a performance
 
-1. Open project settings by clicking the BPM display.
+1. Open **Menu → Settings**.
 2. Choose a supported recording format.
 3. Press the record button in the transport.
 4. Perform or start playback.

@@ -6,7 +6,7 @@ import { noteName } from '../../music'
 import SettingsDialog from '../UI/SettingsDialog.vue'
 import SequencePlayhead from './SequencePlayhead.vue'
 
-interface Source { id: string; bankId?: string; label: string; color?: string }
+interface Source { id: string; bankId?: string; label: string; color?: string; noteOutputs?: { id: string; label: string }[] }
 type Row = LoopRow
 
 const props = defineProps<{
@@ -35,7 +35,7 @@ const stepLength = computed(() => 4 / Number(props.quantize.slice(2)))
 const stepsPerBar = computed(() => Number(props.quantize.slice(2)))
 const instrumentId = ref('')
 const pitch = ref(60)
-const extraRows = ref<{ bankId?: string; instrumentId: string; note: number }[]>([])
+const extraRows = ref<Omit<Extract<LoopRow, { kind: 'note' }>, 'kind'>[]>([])
 const selected = ref<{ kind: 'note' | 'automation'; index: number } | null>(null)
 const menuRow = ref<Row | null>(null)
 const menuOpen = ref(false)
@@ -117,9 +117,9 @@ const length = computed(() => steps.value * stepLength.value)
 const rows = computed<Row[]>(() => {
   const result: Row[] = []
   for (const note of [...props.modelValue, ...extraRows.value]) {
-    if (!result.some((row) => row.kind === 'note' && sameBank(row.bankId, note.bankId) && row.instrumentId === note.instrumentId && row.note === note.note)) {
-      result.push({ kind: 'note', bankId: note.bankId, instrumentId: note.instrumentId, note: note.note })
-    }
+    const row: Row = { kind: 'note', bankId: note.bankId, instrumentId: note.instrumentId,
+      sourceParameter: note.sourceParameter, note: note.note }
+    if (!result.some((entry) => rowKey(entry) === rowKey(row))) result.push(row)
   }
   for (const event of props.automation) {
     if (!result.some((row) => row.kind === 'automation' && sameBank(row.bankId, event.bankId) && row.sourceId === event.sourceId && row.parameter === event.parameter)) {
@@ -132,7 +132,8 @@ const rows = computed<Row[]>(() => {
   const noteRows = result.filter((row): row is Extract<Row, { kind: 'note' }> => row.kind === 'note')
     .sort((a, b) => a.note - b.note
       || effectiveBank(a.bankId).localeCompare(effectiveBank(b.bankId))
-      || a.instrumentId.localeCompare(b.instrumentId))
+      || a.instrumentId.localeCompare(b.instrumentId)
+      || (a.sourceParameter ?? 'note').localeCompare(b.sourceParameter ?? 'note'))
   const automationRows = result.filter((row): row is Extract<Row, { kind: 'automation' }> => row.kind === 'automation')
   return [...noteRows, ...automationRows]
 })
@@ -155,7 +156,7 @@ function sourceKey(bankId: string | undefined, id: string) { return JSON.stringi
 function source(id: string, bankId?: string) { return props.sources.find((item) => item.id === id && sameBank(item.bankId, bankId)) }
 function rowLabel(row: Row) {
   return row.kind === 'note'
-    ? `${row.note} · ${noteName(row.note)} · ${source(row.instrumentId, row.bankId)?.label ?? `Missing source (${effectiveBank(row.bankId)} / ${row.instrumentId})`}`
+    ? `${row.note} · ${noteName(row.note)} · ${source(row.instrumentId, row.bankId)?.label ?? `Missing source (${effectiveBank(row.bankId)} / ${row.instrumentId})`}${row.sourceParameter && row.sourceParameter !== 'note' ? ` · ${source(row.instrumentId, row.bankId)?.noteOutputs?.find((output) => output.id === row.sourceParameter)?.label ?? row.sourceParameter}` : ''}`
     : `${source(row.sourceId, row.bankId)?.label ?? `Missing control (${effectiveBank(row.bankId)} / ${row.sourceId})`} · ${row.parameter.replace(/^setting:(?:instrument-pad:[^:]+|[^:]+):/, '')}`
 }
 function rowColor(row: Row) {
@@ -175,14 +176,14 @@ const indexedEvents = computed(() => {
     entries.push(entry)
     cells.set(step, entries)
   }
-  props.modelValue.forEach((note, i) => add({ kind: 'note', bankId: note.bankId, instrumentId: note.instrumentId, note: note.note }, note.position, { index: i, value: note.velocity, duration: note.duration }))
+  props.modelValue.forEach((note, i) => add({ kind: 'note', bankId: note.bankId, instrumentId: note.instrumentId, sourceParameter: note.sourceParameter, note: note.note }, note.position, { index: i, value: note.velocity, duration: note.duration }))
   props.automation.forEach((event, i) => add({ kind: 'automation', bankId: event.bankId, sourceId: event.sourceId, parameter: event.parameter }, event.position, { index: i, value: event.value }))
   return index
 })
 function entries(row: Row, step: number) { return indexedEvents.value.get(rowKey(row))?.get(step) ?? [] }
 const selectedPeers = computed(() => {
   const note = selectedNote.value
-  if (note) return entries({ kind: 'note', bankId: note.bankId, instrumentId: note.instrumentId, note: note.note }, Math.floor(note.position / stepLength.value))
+  if (note) return entries({ kind: 'note', bankId: note.bankId, instrumentId: note.instrumentId, sourceParameter: note.sourceParameter, note: note.note }, Math.floor(note.position / stepLength.value))
   const event = selectedAutomation.value
   if (event) return entries({ kind: 'automation', bankId: event.bankId, sourceId: event.sourceId, parameter: event.parameter }, Math.floor(event.position / stepLength.value))
   return []
@@ -191,7 +192,7 @@ function addRow() {
   if (!instrumentId.value || !Number.isSafeInteger(pitch.value) || pitch.value < 0 || pitch.value > 127) return
   const instrument = props.instruments.find((item) => sourceKey(item.bankId, item.id) === instrumentId.value)
   if (!instrument) return
-  if (!rows.value.some((row) => row.kind === 'note' && sameBank(row.bankId, instrument.bankId) && row.instrumentId === instrument.id && row.note === pitch.value)) {
+  if (!rows.value.some((row) => row.kind === 'note' && sameBank(row.bankId, instrument.bankId) && row.instrumentId === instrument.id && (row.sourceParameter ?? 'note') === 'note' && row.note === pitch.value)) {
     extraRows.value.push({ bankId: sameBank(instrument.bankId, props.bankId) ? undefined : instrument.bankId, instrumentId: instrument.id, note: pitch.value })
     closeMenu()
   }
@@ -199,10 +200,10 @@ function addRow() {
 const rowExists = computed(() => {
   const instrument = props.instruments.find((item) => sourceKey(item.bankId, item.id) === instrumentId.value)
   return !!instrument && rows.value.some((row) => row.kind === 'note' && sameBank(row.bankId, instrument.bankId) &&
-    row.instrumentId === instrument.id && row.note === pitch.value)
+    row.instrumentId === instrument.id && (row.sourceParameter ?? 'note') === 'note' && row.note === pitch.value)
 })
 function addNote(row: Extract<Row, { kind: 'note' }>, step: number) {
-  const notes = [...props.modelValue, { bankId: row.bankId, instrumentId: row.instrumentId, note: row.note, velocity: 100,
+  const notes = [...props.modelValue, { bankId: row.bankId, instrumentId: row.instrumentId, sourceParameter: row.sourceParameter, note: row.note, velocity: 100,
     position: step * stepLength.value, duration: stepLength.value }]
   emit('update:modelValue', notes)
   selected.value = { kind: 'note', index: notes.length - 1 }
@@ -217,7 +218,7 @@ function changeNote(key: 'instrumentId' | 'note' | 'velocity' | 'position' | 'du
     const instrument = props.instruments.find((item) => sourceKey(item.bankId, item.id) === target.value)
     if (!instrument) return
     emit('update:modelValue', props.modelValue.map((entry, index) => index === selection.index
-      ? { ...entry, instrumentId: instrument.id, bankId: sameBank(instrument.bankId, props.bankId) ? undefined : instrument.bankId } : entry))
+      ? { ...entry, instrumentId: instrument.id, sourceParameter: undefined, bankId: sameBank(instrument.bankId, props.bankId) ? undefined : instrument.bankId } : entry))
     return
   }
   if (!target.value.trim()) return

@@ -1,11 +1,10 @@
 // Copyright (C) 2026 DON:E (Elias Toft Hansen)
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { canResizeGrid, DEFAULT_GRID_COLOR, DEFAULT_PIANO_COLOR, isValidPlacement, LOOP_QUANTIZE_VALUES, LOOP_WIDGET_BUTTONS, MAX_LOOP_CLIP_INDEX, migrateLoopQuantization, validPianoRollNoteRange, type Connection, type GridItem, type GridLayout } from './grid'
+import { canResizeGrid, DEFAULT_GRID_COLOR, DEFAULT_PIANO_COLOR, isValidPlacement, LOOP_QUANTIZE_VALUES, LOOP_WIDGET_BUTTONS, MAX_LOOP_CLIP_INDEX, midiLearnedId, migrateLoopQuantization, validPianoRollNoteRange, type Connection, type GridItem, type GridLayout } from './grid'
 import { createsCycle, inputs, outputs, scales as scaleChoices, selectorConnectionsCompatible, selectorRoutingCompatible, tempoDivisions } from './parameters'
 import { PIANO_ROOT_NOTES } from './music'
 import type { SampleAsset } from './sampleAssets'
-import { RECORDING_FORMATS, type RecordingFormat } from './audio/sessionRecording'
 import type { SubGridPreset } from './presets'
 import { AudioRouteError, validateAudioRoutes } from './audio/audioRoutes'
 import { migrateLegacyLfos } from './lfo'
@@ -30,7 +29,6 @@ export interface SavedProject {
   projectName?: string
   infoText?: string
   infoScrollSpeed?: number
-  recordingFormat?: RecordingFormat
   controlUpdateInterval?: ControlUpdateInterval
   banks: Bank[]
   selectedBankId: string
@@ -122,6 +120,15 @@ function isItem(value: unknown): value is GridItem {
       oneOf(s.scale, [...scaleChoices])
     case 'output-selector': return integer(s.index, 0, Number.MAX_SAFE_INTEGER) &&
       (s.baseIndex === undefined || integer(s.baseIndex, 0, Number.MAX_SAFE_INTEGER))
+    case 'midi-in': return typeof s.deviceId === 'string' && integer(s.channel, 0, 16) &&
+      (s.learned === undefined || (Array.isArray(s.learned) && s.learned.every((entry: unknown) =>
+        object(entry) && (entry.kind === 'cc' || entry.kind === 'note') &&
+        integer(entry.channel, 1, 16) && integer(entry.number, 0, 127) &&
+        entry.id === midiLearnedId(entry.kind, entry.channel, entry.number) &&
+        typeof entry.label === 'string' && !!entry.label.trim() &&
+        (entry.kind === 'note' ? integer(entry.outputNote, 0, 127) : entry.outputNote === undefined)) &&
+        new Set(s.learned.map((entry: { id: string }) => entry.id)).size === s.learned.length))
+    case 'midi-out': return typeof s.deviceId === 'string' && integer(s.channel, 1, 16)
     case 'sequenced-loop': return color(s.color) && (s.volume === undefined || within(s.volume, 0, 1)) &&
       (s.muted === undefined || typeof s.muted === 'boolean') && integer(s.barLength, 1, 64) && integer(s.clipIndex, 0, MAX_LOOP_CLIP_INDEX) &&
       typeof s.armed === 'boolean' && (s.playing === undefined || typeof s.playing === 'boolean') &&
@@ -131,7 +138,8 @@ function isItem(value: unknown): value is GridItem {
       (s.mutedRows === undefined || (object(s.mutedRows) && Object.entries(s.mutedRows).every(([index, rows]) =>
         /^(0|[1-9]\d{0,2})$/.test(index) && Number(index) <= MAX_LOOP_CLIP_INDEX && Array.isArray(rows) &&
         rows.every((row: unknown) => object(row) && (row.bankId === undefined || (typeof row.bankId === 'string' && !!row.bankId)) &&
-          (row.kind === 'note' ? typeof row.instrumentId === 'string' && !!row.instrumentId && integer(row.note, 0, 127)
+          (row.kind === 'note' ? typeof row.instrumentId === 'string' && !!row.instrumentId &&
+            (row.sourceParameter === undefined || (typeof row.sourceParameter === 'string' && !!row.sourceParameter)) && integer(row.note, 0, 127)
             : row.kind === 'automation' && typeof row.sourceId === 'string' && !!row.sourceId && typeof row.parameter === 'string' && !!row.parameter))))) &&
       Array.isArray(s.clips[String(s.clipIndex)]) &&
       object(s.automation) && Object.entries(s.automation).every(([index, events]) =>
@@ -145,6 +153,7 @@ function isItem(value: unknown): value is GridItem {
         Array.isArray(notes) && notes.every((note: unknown) => object(note) &&
           (note.bankId === undefined || (typeof note.bankId === 'string' && !!note.bankId)) &&
           typeof note.instrumentId === 'string' && !!note.instrumentId &&
+          (note.sourceParameter === undefined || (typeof note.sourceParameter === 'string' && !!note.sourceParameter)) &&
           integer(note.note, 0, 127) && within(note.velocity, 0, 127) &&
           (note.bend === undefined || finite(note.bend)) &&
           within(note.position, 0, s.barLength as number * 4) && note.position < (s.barLength as number) * 4 &&
@@ -401,7 +410,6 @@ export function isSavedProject(value: unknown): value is SavedProject {
     (value.projectName !== undefined && typeof value.projectName !== 'string') ||
     !within(value.bpm, 1, 300) || (value.infoText !== undefined && typeof value.infoText !== 'string') ||
     (value.infoScrollSpeed !== undefined && !within(value.infoScrollSpeed, MIN_INFO_SCROLL_SPEED, MAX_INFO_SCROLL_SPEED)) ||
-    (value.recordingFormat !== undefined && !oneOf(value.recordingFormat, RECORDING_FORMATS.map((format) => format.id))) ||
     (value.controlUpdateInterval !== undefined && !CONTROL_UPDATE_INTERVALS.some((interval) => interval === value.controlUpdateInterval)) ||
     !Array.isArray(value.banks) || (!value.banks.length && value.selectedBankId !== '')) return false
   if (value.assets !== undefined && (!Array.isArray(value.assets) ||
